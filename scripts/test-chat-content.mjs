@@ -33,6 +33,32 @@ test('supports order IDs, direct links and ordinary text without inventing order
   assert.equal(parseChatContent({ text: 'Bạn còn hàng không?' }).text, 'Bạn còn hàng không?');
 });
 
+test('reads plain order and product links from message text', () => {
+  const order = parseChatContent('Khách gửi https://shopee.vn/order/261022ABC');
+  assert.equal(order.kind, 'order');
+  assert.equal(order.url, 'https://shopee.vn/order/261022ABC');
+
+  const product = parseChatContent('https://shopee.vn/product/456/123456789012345678');
+  assert.equal(product.kind, 'product');
+  assert.equal(product.url, 'https://shopee.vn/product/456/123456789012345678');
+});
+
+test('finds rich links and identifiers below unknown wrapper keys', () => {
+  const parsed = parseChatContent({
+    payload: {
+      rich_message: {
+        contentType: 'product',
+        productId: '123456789012345678',
+        shopId: '456',
+        metadata: { href: 'https://shopee.vn/product/456/123456789012345678' },
+      },
+    },
+  });
+  assert.equal(parsed.kind, 'product');
+  assert.equal(parsed.itemId, '123456789012345678');
+  assert.equal(parsed.url, 'https://shopee.vn/product/456/123456789012345678');
+});
+
 test('preserves image and sticker messages and rejects unsafe links', () => {
   assert.equal(parseChatContent({ type: 'image', content: { url: 'https://example.com/photo.jpg' } }).imageUrl, 'https://example.com/photo.jpg');
   assert.equal(parseChatContent({ type: 'sticker' }).kind, 'sticker');

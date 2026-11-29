@@ -82776,68 +82776,99 @@ function scalar(value) {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return typeof value === "string" && value.trim() !== "[object Object]" ? value.trim() : "";
 }
+function urlsIn(value) {
+  if (typeof value !== "string") return [];
+  const matches = value.match(/https?:\/\/[^\s<>"']+/gi) || [];
+  return matches.map((candidate) => safeChatUrl(candidate.replace(/[),.;!?]+$/g, ""))).filter(Boolean);
+}
+function shopeeUrlKind(value) {
+  try {
+    const pathname = new URL(value).pathname.toLowerCase();
+    if (/\/(?:product|item)\/\d+\/\d+/.test(pathname)) return "product";
+    if (/\/(?:order|orders?)\//.test(pathname)) return "order";
+  } catch {
+  }
+  return "";
+}
 function parseChatContent(content, messageType = "") {
   const nodes = [];
   const seen = /* @__PURE__ */ new Set();
-  function visit(value, depth = 0) {
-    if (value == null || depth > 8 || nodes.length >= 250) return;
+  function visit(value, depth = 0, captureText = false) {
+    if (value == null || depth > 12 || nodes.length >= 400) return;
     if (typeof value === "string") {
       const trimmed = value.trim();
       if (/^[{\[]/.test(trimmed) && trimmed.length <= 1e5) {
         try {
-          visit(JSON.parse(trimmed), depth + 1);
+          visit(JSON.parse(trimmed), depth + 1, true);
           return;
         } catch {
         }
       }
-      nodes.push(value);
+      if (captureText || /https?:\/\//i.test(value)) nodes.push({ __chatText: value, captureText });
     } else if (typeof value === "object" && !seen.has(value)) {
       seen.add(value);
       if (Array.isArray(value)) {
-        value.slice(0, 50).forEach((v) => visit(v, depth + 1));
+        value.slice(0, 100).forEach((v) => visit(v, depth + 1, captureText));
         return;
       }
       nodes.push(value);
-      for (const key of ["content", "text", "data", "order", "order_info", "order_card", "item", "item_info", "item_card", "product", "product_info", "product_card", "source_content", "message", "items", "item_list", "image", "images"]) {
-        if (value[key] != null) visit(value[key], depth + 1);
-      }
+      Object.entries(value).forEach(([key, nested]) => {
+        const textField = /^(?:text|caption|description|message)$/i.test(key);
+        visit(nested, depth + 1, textField);
+      });
     }
   }
-  visit(content);
+  visit(content, 0, typeof content === "string");
   let orderSn = "", orderId = "", itemId = "", shopId = "", itemName = "", imageUrl = "", url2 = "", orderUrl = "", text2 = "";
+  let urlKindFromText = "";
   const types3 = /* @__PURE__ */ new Set([String(messageType).toLowerCase()]);
   for (const node of nodes) {
-    if (typeof node === "string") {
-      if (!text2) text2 = scalar(node);
+    if (node && node.__chatText) {
+      if (node.captureText && !text2) text2 = scalar(node.__chatText);
+      for (const candidate of urlsIn(node.__chatText)) {
+        url2 ||= candidate;
+        const urlKind2 = shopeeUrlKind(candidate);
+        if (urlKind2 && node.captureText) {
+          types3.add(urlKind2);
+          urlKindFromText ||= urlKind2;
+        }
+      }
       continue;
     }
-    for (const hint of [node.message_type, node.type]) if (scalar(hint)) types3.add(scalar(hint).toLowerCase());
+    for (const hint of [node.message_type, node.messageType, node.type, node.content_type, node.contentType]) {
+      if (scalar(hint)) types3.add(scalar(hint).toLowerCase());
+    }
     if (node.item_name || node.itemName || node.product_name || node.item_info || node.product_info || node.item_card || node.product_card) types3.add("product");
     if (node.order_info || node.order_card) types3.add("order");
     if (node.sticker || node.sticker_id || node.sticker_package_id) types3.add("sticker");
     orderSn ||= scalar(node.order_sn) || scalar(node.ordersn) || scalar(node.orderSn);
     orderId ||= scalar(node.order_id) || scalar(node.orderId);
-    itemId ||= scalar(node.item_id) || scalar(node.itemId) || scalar(node.product_id);
+    itemId ||= scalar(node.item_id) || scalar(node.itemId) || scalar(node.product_id) || scalar(node.productId);
     shopId ||= scalar(node.shop_id) || scalar(node.shopid) || scalar(node.shopId);
-    itemName ||= scalar(node.item_name) || scalar(node.itemName) || scalar(node.product_name) || scalar(node.name) || scalar(node.title);
+    itemName ||= scalar(node.item_name) || scalar(node.itemName) || scalar(node.product_name) || scalar(node.productName) || scalar(node.name) || scalar(node.title);
     imageUrl ||= safeChatUrl(node.image_url) || safeChatUrl(node.imageUrl) || safeChatUrl(node.thumb_url) || safeChatUrl(node.thumbnail_url) || safeChatUrl(node.image) || safeChatUrl(node.thumb);
-    url2 ||= safeChatUrl(node.item_url) || safeChatUrl(node.product_url) || safeChatUrl(node.order_url) || safeChatUrl(node.link) || safeChatUrl(node.url);
+    const nodeUrls = Object.values(node).flatMap(urlsIn);
+    url2 ||= safeChatUrl(node.item_url) || safeChatUrl(node.product_url) || safeChatUrl(node.order_url) || safeChatUrl(node.link) || safeChatUrl(node.url) || nodeUrls[0] || "";
     orderUrl ||= safeChatUrl(node.order_url);
     if (node.order_sn || node.order_id || ["order", "order_card"].includes(scalar(node.message_type || node.type).toLowerCase())) {
       orderUrl ||= safeChatUrl(node.url) || safeChatUrl(node.link);
     }
     text2 ||= scalar(node.text) || scalar(node.caption) || scalar(node.description);
   }
+  const urlKind = shopeeUrlKind(url2);
   const hasType = (...names) => names.some((name) => types3.has(name));
   let kind = "empty";
   if (orderSn || orderId || hasType("order", "order_card")) kind = "order";
   else if (itemId || hasType("item", "product", "item_card", "product_card")) kind = "product";
+  else if (urlKindFromText) kind = urlKindFromText;
   else if (hasType("image") || imageUrl) kind = "image";
   else if (text2 || url2) kind = "text";
   else if (hasType("sticker")) kind = "sticker";
   if (kind === "image" && !imageUrl) imageUrl = url2;
-  if (kind === "order") url2 = orderUrl;
-  if (kind === "product" && !url2 && /^\d+$/.test(itemId) && /^\d+$/.test(shopId)) url2 = `https://shopee.vn/product/${shopId}/${itemId}`;
+  if (kind === "order") url2 = orderUrl || (urlKindFromText === "order" ? url2 : "");
+  if (kind === "product" && (!url2 || urlKind !== "product") && /^\d+$/.test(itemId) && /^\d+$/.test(shopId)) {
+    url2 = `https://shopee.vn/product/${shopId}/${itemId}`;
+  }
   const label = kind === "order" ? `[\u0110\u01A1n h\xE0ng] ${orderSn || orderId}`.trim() : kind === "product" ? `[S\u1EA3n ph\u1EA9m] ${itemName || itemId}`.trim() : kind === "image" ? "[H\xECnh \u1EA3nh]" : kind === "sticker" ? "[Sticker]" : text2 || url2;
   return { kind, text: label, orderSn, orderId, itemId, itemName, imageUrl, url: url2 };
 }
