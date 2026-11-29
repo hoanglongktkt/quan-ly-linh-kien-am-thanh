@@ -163,7 +163,7 @@ import {
   OrderItemImportPriceInline,
 } from './OrderListRows';
 import OrderDateFilter from './OrderDateFilter';
-import { MobileOrdersOverview, MobileOrderTabs, MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
+import { MobileOrdersOverview, MobileOrderTabs, MobileActiveOrderTab, MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
 import {
   classifyShopeeCancelReturnKind,
   isShopeeCancelledStatus,
@@ -9456,10 +9456,8 @@ export default function OrderManager({
       {isMobileViewport && (
         <>
           <MobileOrdersOverview onOpenOrder={onOpenPickingOrder} refreshKey={getCount('all')} />
-          <MobileOrderTabs
-            tabs={MOBILE_ORDER_TABS.map((tab) => ({ ...tab, count: getCount(tab.id) }))}
-            active={activeSubTab === 'pending_verification' ? 'pending_confirm' : activeSubTab}
-            onSelect={selectMobileTab}
+          <MobileActiveOrderTab
+            label={MOBILE_ORDER_TABS.find((tab) => tab.id === (activeSubTab === 'pending_verification' ? 'pending_confirm' : activeSubTab))?.label || 'ĐƠN HÀNG'}
           />
           <MobileQuickOrderShortcuts
             onProducts={() => selectMobileTab('order_products')}
@@ -9471,7 +9469,7 @@ export default function OrderManager({
             </div>
           )}
           <MobileQuickOrderButton onClick={() => selectMobileTab('quick_pos')} />
-          <div className="px-1">
+          <div className="hidden px-1">
             <OrderShopFilterDropdown
               value={shopFilterValue}
               options={shopFilterOptions}
