@@ -74,7 +74,10 @@ body {
 .om-orders-sub-tabs {
   position: sticky !important;
   top: 0;
-  z-index: 30;
+  z-index: 60;
+  isolation: isolate;
+  background-color: #fff !important;
+  box-shadow: 0 1px 6px rgb(15 23 42 / 0.08);
 }
 
 /* Desktop sidebar rail: giữ icon, ẩn text khi menu đang thu gọn. */
