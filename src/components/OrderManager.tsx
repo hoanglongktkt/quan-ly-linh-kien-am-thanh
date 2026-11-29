@@ -680,7 +680,7 @@ const MOBILE_ORDER_TABS: readonly { id: OrderTab; label: string }[] = [
   { id: 'shipping', label: 'Đang giao' },
   { id: 'pending_confirm', label: 'Chờ xác nhận' },
   { id: 'handed_over_carrier', label: 'Đã giao ĐVVC' },
-  { id: 'order_products', label: 'Sản phẩm trong đơn' },
+  { id: 'order_products', label: 'SẢN PHẨM TRONG ĐƠN' },
   { id: 'web_orders', label: 'Đơn trên web' },
 ];
 
@@ -9965,7 +9965,7 @@ export default function OrderManager({
               : 'border-transparent bg-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
-          <span className="uppercase text-left">Những sản phẩm có trong đơn</span>
+          <span className="uppercase text-left">SẢN PHẨM TRONG ĐƠN</span>
           <span className="px-1.5 py-0.5 text-[10px] leading-none tabular-nums font-semibold rounded-full bg-violet-100 text-violet-700 border border-violet-200">
             {getCount('order_products')}
           </span>
