@@ -11,8 +11,8 @@ html,
 body {
   height: auto !important;
   min-height: 100%;
-  overflow-x: hidden !important;
-  overflow-y: auto !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -72,8 +72,11 @@ body {
 
 /* Order tabs stay available while the document list scrolls. */
 .om-orders-sub-tabs {
+  position: -webkit-sticky !important;
   position: sticky !important;
-  top: 0;
+  top: 0 !important;
+  align-self: flex-start;
+  height: fit-content;
   z-index: 60;
   isolation: isolate;
   background-color: #fff !important;
