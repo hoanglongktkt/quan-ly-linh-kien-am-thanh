@@ -2865,11 +2865,11 @@ export default function App() {
         <button
           type="button"
           onClick={() => navigateTab('chat')}
-          className="fixed bottom-5 right-4 z-[120] inline-flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-xl shadow-blue-900/25 transition hover:scale-105 hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 md:bottom-6 md:right-6"
+          className="fixed bottom-20 right-4 z-[120] inline-flex h-10 w-10 items-center justify-center rounded-full bg-blue-600 text-white shadow-xl shadow-blue-900/25 transition hover:scale-105 hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 md:bottom-8 md:right-6"
           aria-label={totalUnreadCount > 0 ? `Mở chat, ${totalUnreadCount} tin chưa đọc` : 'Mở chat'}
           title="Mở chat"
         >
-          <MessageSquare className="h-6 w-6" />
+          <MessageSquare className="h-4 w-4" />
           {totalUnreadCount > 0 && (
             <span className="absolute -right-1 -top-1 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[11px] font-black leading-none text-white ring-2 ring-white tabular-nums">
               {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
