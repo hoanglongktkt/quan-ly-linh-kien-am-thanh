@@ -54,6 +54,7 @@ export function parseChatContent(content, messageType = '') {
   }
   visit(content, 0, typeof content === 'string');
   let orderSn = '', orderId = '', itemId = '', shopId = '', itemName = '', imageUrl = '', url = '', orderUrl = '', text = '';
+  let orderStatus = '', orderDate = '', totalAmount = '', orderItemCount = 0;
   let urlKindFromText = '';
   const types = new Set([String(messageType).toLowerCase()]);
   for (const node of nodes) {
@@ -77,6 +78,14 @@ export function parseChatContent(content, messageType = '') {
     if (node.sticker || node.sticker_id || node.sticker_package_id) types.add('sticker');
     orderSn ||= scalar(node.order_sn) || scalar(node.ordersn) || scalar(node.orderSn);
     orderId ||= scalar(node.order_id) || scalar(node.orderId);
+    orderStatus ||= scalar(node.order_status) || scalar(node.orderStatus) || scalar(node.status) || scalar(node.shopee_order_status);
+    orderDate ||= scalar(node.create_time) || scalar(node.created_at) || scalar(node.order_date) || scalar(node.date);
+    totalAmount ||= scalar(node.total_amount) || scalar(node.totalAmount) || scalar(node.order_amount) || scalar(node.amount);
+    if (!orderItemCount) {
+      const rawCount = node.item_count ?? node.itemCount ?? node.quantity ?? node.item_quantity;
+      if (typeof rawCount === 'number' && Number.isFinite(rawCount)) orderItemCount = rawCount;
+      else if (Array.isArray(node.item_list) || Array.isArray(node.items)) orderItemCount = (node.item_list || node.items).length;
+    }
     itemId ||= scalar(node.item_id) || scalar(node.itemId) || scalar(node.product_id) || scalar(node.productId);
     shopId ||= scalar(node.shop_id) || scalar(node.shopid) || scalar(node.shopId);
     itemName ||= scalar(node.item_name) || scalar(node.itemName) || scalar(node.product_name) || scalar(node.productName) || scalar(node.name) || scalar(node.title);
@@ -106,5 +115,18 @@ export function parseChatContent(content, messageType = '') {
   const label = kind === 'order' ? `[Đơn hàng] ${orderSn || orderId}`.trim()
     : kind === 'product' ? `[Sản phẩm] ${itemName || itemId}`.trim()
     : kind === 'image' ? '[Hình ảnh]' : kind === 'sticker' ? '[Sticker]' : text || url;
-  return { kind, text: label, orderSn, orderId, itemId, itemName, imageUrl, url };
+  return {
+    kind,
+    text: label,
+    orderSn,
+    orderId,
+    itemId,
+    itemName,
+    imageUrl,
+    url,
+    orderStatus,
+    orderDate,
+    totalAmount,
+    orderItemCount,
+  };
 }

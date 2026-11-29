@@ -860,6 +860,19 @@ export default function App() {
     // ChatManager sẽ tự động mở conversationId nếu có trong state
   }, []);
 
+  const handleChatOrderClick = useCallback((orderId: string) => {
+    const normalizedId = String(orderId || '').trim();
+    if (!normalizedId) return;
+    setPushOrderId(normalizedId);
+    setFocusScanner(false);
+    setActiveTab('orders');
+    setOrdersSubTabHint(null);
+    writeSessionTab('omni_active_tab', 'orders');
+    const url = new URL(buildNavUrl('orders'), window.location.origin);
+    url.searchParams.set('pushOrder', normalizedId);
+    window.history.pushState({ tab: 'orders', pushOrder: normalizedId }, '', `${url.pathname}${url.search}`);
+  }, []);
+
   // Callback từ ChatManager khi có tin nhắn mới (thay SSE riêng)
   const handleNewChatMessage = useCallback((data: {
     shop_id: number;
@@ -3353,6 +3366,7 @@ export default function App() {
             <ErrorBoundary label="Trả lời tin nhắn khách">
               <ChatManager
                 shops={settings.shops || []}
+                onOpenOrder={handleChatOrderClick}
                 onNewMessage={handleNewChatMessage}
               />
             </ErrorBoundary>

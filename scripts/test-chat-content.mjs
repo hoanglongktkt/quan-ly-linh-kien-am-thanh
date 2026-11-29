@@ -15,12 +15,17 @@ test('reads product cards inside serialized and nested content, including old te
 
 test('order cards keep priority over the products and images they contain', () => {
   const parsed = parseChatContent({ message_type: 'order', content: JSON.stringify({ order_info: {
-    order_sn: '261022ABC', order_url: 'https://shopee.vn/order/123',
+    order_sn: '261022ABC', order_url: 'https://shopee.vn/order/123', order_status: 'CANCELLED',
+    create_time: '2026-11-29T13:37:00+07:00', total_amount: 125000,
     item_list: [{ item_id: 123, item_name: 'Sản phẩm', image_url: 'https://example.com/item.jpg' }],
   } }) });
   assert.equal(parsed.kind, 'order');
   assert.equal(parsed.orderSn, '261022ABC');
   assert.equal(parsed.url, 'https://shopee.vn/order/123');
+  assert.equal(parsed.orderStatus, 'CANCELLED');
+  assert.equal(parsed.orderDate, '2026-11-29T13:37:00+07:00');
+  assert.equal(parsed.totalAmount, '125000');
+  assert.equal(parsed.orderItemCount, 1);
   assert.equal(parsed.text, '[Đơn hàng] 261022ABC');
 });
 

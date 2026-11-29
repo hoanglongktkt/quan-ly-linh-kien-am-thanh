@@ -42,6 +42,7 @@ interface QuickReplyRow {
 
 interface ChatManagerProps {
   shops?: ShopOption[];
+  onOpenOrder?: (orderId: string) => void;
   onNewMessage?: (data: {
     shop_id: number;
     conversation_id: string;
@@ -137,23 +138,47 @@ function ChatBubble({
   content,
   createdAt,
   onOpenImage,
+  onOpenOrder,
 }: {
   mine: boolean;
   content: unknown;
   createdAt?: string;
   onOpenImage: (url: string) => void;
+  onOpenOrder: (orderId: string) => void;
 }) {
   const parsed = parseMessageContent(content);
+  const orderKey = parsed.orderSn || parsed.orderId;
+  const orderStatus = parsed.orderStatus ? String(parsed.orderStatus).replaceAll('_', ' ') : '';
+  const orderTotal = parsed.totalAmount
+    ? Number(parsed.totalAmount).toLocaleString('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
+    : '';
+  const orderDate = parsed.orderDate ? formatTime(String(parsed.orderDate)) : '';
   const shell = mine
     ? 'rounded-br-md bg-blue-600 text-white'
     : 'rounded-bl-md border border-gray-100 bg-white text-slate-800';
   return (
     <div className={`max-w-[75%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm ${shell}`}>
       {parsed.kind === 'order' ? (
-        <div className={`rounded-xl px-2.5 py-2 ${mine ? 'bg-white/15' : 'bg-orange-50'}`}>
+        <button
+          type="button"
+          disabled={!orderKey}
+          onClick={() => orderKey && onOpenOrder(orderKey)}
+          className={`w-full rounded-xl px-2.5 py-2 text-left transition ${mine ? 'bg-white/15' : 'bg-orange-50'} ${orderKey ? 'cursor-pointer hover:ring-2 hover:ring-orange-300' : 'cursor-default'}`}
+          aria-label={orderKey ? `Mở đơn hàng ${orderKey}` : 'Thông tin đơn hàng'}
+        >
           <p className={`text-[11px] font-extrabold ${mine ? 'text-white' : 'text-orange-700'}`}>📦 Đơn hàng</p>
-          <p className="mt-1 break-all font-mono text-[13px] font-bold">{parsed.orderSn || parsed.orderId || 'Khách gửi đơn hàng'}</p>
-        </div>
+          <p className="mt-1 break-all font-mono text-[13px] font-bold">{orderKey || 'Khách gửi đơn hàng'}</p>
+          {(parsed.itemName || parsed.orderItemCount || orderStatus || orderTotal || orderDate) && (
+            <div className={`mt-2 space-y-0.5 text-[11px] ${mine ? 'text-blue-50' : 'text-slate-600'}`}>
+              {parsed.itemName && <p className="truncate">{parsed.itemName}</p>}
+              {parsed.orderItemCount > 0 && <p>{parsed.orderItemCount} sản phẩm</p>}
+              {orderStatus && <p className="capitalize">Trạng thái: {orderStatus}</p>}
+              {orderTotal && <p>Tổng tiền: {orderTotal}</p>}
+              {orderDate && <p>Ngày đặt: {orderDate}</p>}
+            </div>
+          )}
+          {orderKey && <p className={`mt-2 font-semibold underline ${mine ? 'text-white' : 'text-orange-700'}`}>Bấm để mở đơn hàng</p>}
+        </button>
       ) : parsed.kind === 'product' ? (
         <div>
           <p className="text-[11px] font-extrabold">🛍️ Sản phẩm</p>
@@ -209,7 +234,7 @@ function initials(name: string): string {
   return `${parts[0].slice(0, 1)}${parts[parts.length - 1].slice(0, 1)}`.toUpperCase();
 }
 
-export default function ChatManager({ shops = [], onNewMessage }: ChatManagerProps) {
+export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: ChatManagerProps) {
   const shopeeShops = useMemo(
     () => shops.filter((shop) => shop.platform === 'shopee' && String(shop.shopId || '').trim()),
     [shops],
@@ -821,6 +846,7 @@ export default function ChatManager({ shops = [], onNewMessage }: ChatManagerPro
                         content={msg.content}
                         createdAt={msg.created_at}
                         onOpenImage={setPreviewImageUrl}
+                        onOpenOrder={(orderId) => onOpenOrder?.(orderId)}
                       />
                     </div>
                   );
