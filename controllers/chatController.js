@@ -231,14 +231,27 @@ export async function markAllConversationsRead(req, res) {
   }
 }
 
-/** GET /api/chat/messages/:conversation_id */
+/** GET /api/chat/messages/:conversation_id?shop_id=123 */
 export async function getMessages(req, res) {
   try {
     const conversationId = String(
       req.params?.conversation_id || req.params?.conversationId || "",
     ).trim();
+    const shopRaw = req.query?.shop_id;
+    const hasShop = shopRaw != null && String(shopRaw).trim() !== "";
+    const shopId = parseShopId(shopRaw);
     if (!conversationId) {
       return res.status(400).json({ success: false, error: "Thiếu conversation_id." });
+    }
+    if (hasShop && shopId == null) {
+      return res.status(400).json({ success: false, error: "shop_id không hợp lệ." });
+    }
+
+    if (shopId != null) {
+      const conversation = await Conversation.exists({ shop_id: shopId, conversation_id: conversationId });
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: "Không tìm thấy hội thoại." });
+      }
     }
 
     const messages = await ChatMessage.find({ conversation_id: conversationId })

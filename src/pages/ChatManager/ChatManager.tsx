@@ -243,6 +243,7 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [conversations, setConversations] = useState<ConversationRow[]>([]);
   const [selectedId, setSelectedId] = useState('');
+  const [selectedShopId, setSelectedShopId] = useState('');
   const [activeConversation, setActiveConversation] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [quickReplies, setQuickReplies] = useState<QuickReplyRow[]>([]);
@@ -261,6 +262,8 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listFlight = useRef(false);
+  const messageRequestRef = useRef<AbortController | null>(null);
+  const messageRequestSeqRef = useRef(0);
   const readClearUntil = useRef<Map<string, number>>(new Map());
 
   const shopNameOf = useCallback(
@@ -293,28 +296,43 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
     };
   }, [previewImageUrl]);
 
-  const loadMessages = useCallback(async (conversationId: string) => {
-    // Không gọi API khi chưa chọn hội thoại.
-    if (!conversationId) {
+  const loadMessages = useCallback(async (conversationId: string, rawShopId?: number | string) => {
+    const normalizedConversationId = String(conversationId || '').trim();
+    const normalizedShopId = scalarId(rawShopId);
+    messageRequestRef.current?.abort();
+    const controller = new AbortController();
+    messageRequestRef.current = controller;
+    const requestSeq = ++messageRequestSeqRef.current;
+
+    // Xóa ngay tin cũ trước khi tải hội thoại mới, tránh nhìn thấy nhầm nội dung.
+    if (!normalizedConversationId) {
       setMessages([]);
+      setMessagesLoading(false);
       return;
     }
+    setMessages([]);
     setMessagesLoading(true);
     try {
-      const response = await apiFetch(`/api/chat/messages/${encodeURIComponent(conversationId)}`, {
+      const params = normalizedShopId ? `?shop_id=${encodeURIComponent(normalizedShopId)}` : '';
+      const response = await apiFetch(`/api/chat/messages/${encodeURIComponent(normalizedConversationId)}${params}`, {
         headers: authHeaders(),
+        signal: controller.signal,
       });
       const data = await parseJsonResponse<{ success?: boolean; messages?: MessageRow[]; error?: string }>(response);
+      if (controller.signal.aborted || requestSeq !== messageRequestSeqRef.current) return;
       if (!response.ok || data.success === false) {
         throw new Error(data.error || 'Không tải được tin nhắn');
       }
       setMessages(Array.isArray(data.messages) ? data.messages : []);
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tải được tin nhắn');
+      if (controller.signal.aborted || requestSeq !== messageRequestSeqRef.current) return;
+      const message = err instanceof Error ? err.message : 'Không tải được tin nhắn';
+      if (/aborted|abort|operation was aborted/i.test(message)) return;
+      setError(message);
       setMessages([]);
     } finally {
-      setMessagesLoading(false);
+      if (requestSeq === messageRequestSeqRef.current) setMessagesLoading(false);
     }
   }, []);
 
@@ -344,8 +362,8 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
       });
 
       // Nếu đang xem hội thoại này → tải tin nhắn mới
-      if (selectedId === data.conversation_id) {
-        void loadMessages(data.conversation_id);
+      if (selectedId === data.conversation_id && String(selectedShopId) === String(data.shop_id)) {
+        void loadMessages(data.conversation_id, data.shop_id);
       }
 
       // Broadcast lên App để hiện popup (khi user ở tab khác)
@@ -378,7 +396,7 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
           return prev;
         });
       }
-    }, [selectedId, loadMessages, onNewMessage]),
+    }, [selectedId, selectedShopId, loadMessages, onNewMessage]),
     onConversationRead: useCallback((data) => {
       // Đồng bộ badge khi có người khác đánh dấu đã đọc (multi-device)
       setConversations((prev) =>
@@ -397,7 +415,9 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
     }, []),
   });
 
-  const active = conversations.find((row) => row.conversation_id === selectedId) ?? null;
+  const active = conversations.find(
+    (row) => row.conversation_id === selectedId && String(row.shop_id) === String(selectedShopId),
+  ) ?? null;
 
   const loadConversations = useCallback(async (retryCount = 0) => {
     if (listFlight.current) return;
@@ -424,8 +444,11 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
       });
       setConversations(rows);
       setSelectedId((current) => {
-        if (current && rows.some((row) => row.conversation_id === current)) return current;
-        return rows[0]?.conversation_id || '';
+        const currentShop = selectedShopId;
+        if (current && rows.some((row) => row.conversation_id === current && String(row.shop_id) === String(currentShop))) return current;
+        const first = rows[0];
+        setSelectedShopId(first ? scalarId(first.shop_id) : '');
+        return first?.conversation_id || '';
       });
       setError('');
     } catch (err) {
@@ -448,7 +471,7 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
       listFlight.current = false;
       setListLoading(false);
     }
-  }, [filter, shopId, conversations.length]);
+  }, [filter, shopId, selectedShopId, conversations.length]);
 
   const loadQuickReplies = useCallback(async () => {
     try {
@@ -473,14 +496,14 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
   }, [loadConversations]);
 
   useEffect(() => {
-    void loadMessages(selectedId);
+    void loadMessages(selectedId, selectedShopId);
     if (!selectedId) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      void loadMessages(selectedId);
+      void loadMessages(selectedId, selectedShopId);
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [selectedId, loadMessages]);
+  }, [selectedId, selectedShopId, loadMessages]);
 
   useEffect(() => {
     void loadQuickReplies();
@@ -537,7 +560,7 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
       if (data.message) {
         setMessages((prev) => [...prev, data.message as MessageRow]);
       } else {
-        await loadMessages(active.conversation_id);
+        await loadMessages(active.conversation_id, active.shop_id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không gửi được tin nhắn');
@@ -574,8 +597,11 @@ export default function ChatManager({ shops = [], onOpenOrder, onNewMessage }: C
   };
 
   const handleSelectConversation = (item: ConversationRow) => {
-    setSelectedId(item.conversation_id);
-    setActiveConversation(item.conversation_id);
+    const nextConversationId = String(item.conversation_id || '').trim();
+    const nextShopId = scalarId(item.shop_id);
+    setSelectedId(nextConversationId);
+    setSelectedShopId(nextShopId);
+    setActiveConversation(nextConversationId);
 
     // Đánh dấu tạm thời trong cache UI — sẽ rollback nếu API thất bại
     const cacheKey = `${String(item.shop_id ?? '')}:${item.conversation_id}`;

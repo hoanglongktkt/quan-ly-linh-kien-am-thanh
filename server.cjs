@@ -97583,8 +97583,20 @@ async function getMessages(req, res) {
     const conversationId = String(
       req.params?.conversation_id || req.params?.conversationId || ""
     ).trim();
+    const shopRaw = req.query?.shop_id;
+    const hasShop = shopRaw != null && String(shopRaw).trim() !== "";
+    const shopId = parseShopId(shopRaw);
     if (!conversationId) {
       return res.status(400).json({ success: false, error: "Thi\u1EBFu conversation_id." });
+    }
+    if (hasShop && shopId == null) {
+      return res.status(400).json({ success: false, error: "shop_id kh\xF4ng h\u1EE3p l\u1EC7." });
+    }
+    if (shopId != null) {
+      const conversation = await Conversation.exists({ shop_id: shopId, conversation_id: conversationId });
+      if (!conversation) {
+        return res.status(404).json({ success: false, error: "Kh\xF4ng t\xECm th\u1EA5y h\u1ED9i tho\u1EA1i." });
+      }
     }
     const messages = await ChatMessage.find({ conversation_id: conversationId }).sort({ created_at: 1 }).limit(MESSAGE_CAP).lean();
     return res.json({ success: true, messages });
