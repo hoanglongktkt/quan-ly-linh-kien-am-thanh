@@ -1435,7 +1435,7 @@ export const OrderCardRow = React.memo(function OrderCardRow({
             <div className="flex flex-wrap items-baseline gap-x-1.5"><dt>Tiền lãi</dt><dd className={`font-bold ${profitAmountClass(revenue.amount, revenue.pending)}`}>{revenue.amount > 0 ? '+' : ''}{mobileOrderMoney.format(revenue.amount)} đ</dd></div>
           </dl>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {mobileControls ? mobileControls.print : canPrint ? <QuickPrintButton order={order} printingOrderId={printingOrderId} labelWaitState={labelWaitState} onPrint={actions.onPrint} mobile /> : !isReturn && <DeliveryStatusBadge order={order} />}
+            {!mobileControls && !isReturn && <DeliveryStatusBadge order={order} />}
             <button type="button" onClick={() => actions.onToggleDetails(order.id)} aria-expanded={isExpanded} aria-label={isExpanded ? 'Thu gọn chi tiết đơn' : 'Mở chi tiết đơn'} className="grid w-11 place-items-center rounded-lg border border-slate-200 text-slate-700 active:bg-slate-100">
               <ChevronDown className={`size-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
             </button>

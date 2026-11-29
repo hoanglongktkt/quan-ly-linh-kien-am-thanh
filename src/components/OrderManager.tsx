@@ -163,7 +163,7 @@ import {
   OrderItemImportPriceInline,
 } from './OrderListRows';
 import OrderDateFilter from './OrderDateFilter';
-import { MobileOrdersOverview, MobileOrderTabs, MobileQuickOrderButton } from './MobileOrdersToolbar';
+import { MobileOrdersOverview, MobileOrderTabs, MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
 import {
   classifyShopeeCancelReturnKind,
   isShopeeCancelledStatus,
@@ -9461,10 +9461,15 @@ export default function OrderManager({
             active={activeSubTab === 'pending_verification' ? 'pending_confirm' : activeSubTab}
             onSelect={selectMobileTab}
           />
-          <div className="flex min-h-7 items-center justify-between gap-2 px-1 text-[11px] text-slate-600">
-            <p>Tiền lãi đã trừ phí sàn và giá vốn.</p>
-            {!audioEnabled && <button type="button" onClick={enableOrderAudio} aria-label="Bật âm thanh thông báo" className="om-mobile-inline-price inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 text-amber-800 active:bg-amber-100"><BellOff className="size-3.5" aria-hidden="true" /> Bật âm báo</button>}
-          </div>
+          <MobileQuickOrderShortcuts
+            onProducts={() => selectMobileTab('order_products')}
+            onUnprocessed={() => selectMobileTab('unprocessed')}
+          />
+          {!audioEnabled && (
+            <div className="flex min-h-7 items-center justify-end gap-2 px-1 text-[11px] text-slate-600">
+              <button type="button" onClick={enableOrderAudio} aria-label="Bật âm thanh thông báo" className="om-mobile-inline-price inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 text-amber-800 active:bg-amber-100"><BellOff className="size-3.5" aria-hidden="true" /> Bật âm báo</button>
+            </div>
+          )}
           <MobileQuickOrderButton onClick={() => selectMobileTab('quick_pos')} />
           <div className="px-1">
             <OrderShopFilterDropdown

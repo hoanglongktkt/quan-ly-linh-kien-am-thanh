@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Barcode, Eye, EyeOff, Loader2, Package, Plus, Search, Wallet, X } from 'lucide-react';
+import { Barcode, Eye, EyeOff, Loader2, Package, Plus, Search, ShoppingCart, Wallet, X } from 'lucide-react';
 import { startLiveQrScanner, type LiveQrScannerHandle } from '../utils/cameraScanner';
 import { lookupPickingOrder } from '../utils/orderScan';
 import { safeGetItem, safeGetJson, safeSetItem } from '../utils/safeStorage';
@@ -101,7 +101,7 @@ export function MobileOrdersOverview({ onOpenOrder, refreshKey }: {
 
   return (
     <>
-      <div className="-mx-2 bg-slate-900 px-3 pb-3">
+      <div className="sticky top-0 z-30 -mx-2 bg-slate-900 px-3 pb-3">
         <form className="flex h-12 items-center gap-2 rounded-xl bg-white pl-3 text-slate-500 focus-within:ring-2 focus-within:ring-blue-400" onSubmit={(event) => { event.preventDefault(); searchForOrder(query, true); }}>
           {lookingUp ? <Loader2 className="size-5 shrink-0 animate-spin text-blue-700" aria-hidden="true" /> : <Search className="size-5 shrink-0" aria-hidden="true" />}
           <input
@@ -206,32 +206,12 @@ function QuickOrderLookupScanner({ onClose, onRead }: { onClose: () => void; onR
   );
 }
 
-export function MobileOrderTabs<T extends string>({ tabs, active, onSelect }: {
+export function MobileOrderTabs<T extends string>({ tabs: _tabs, active: _active, onSelect: _onSelect }: {
   tabs: readonly { id: T; label: string; count: number }[];
   active: T;
   onSelect: (id: T) => void;
 }) {
-  const strip = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const bar = strip.current;
-    const selected = bar?.querySelector('[aria-pressed="true"]');
-    if (!bar || !selected) return;
-    const bounds = bar.getBoundingClientRect();
-    const item = selected.getBoundingClientRect();
-    if (item.left < bounds.left) bar.scrollLeft += item.left - bounds.left - 12;
-    if (item.right > bounds.right) bar.scrollLeft += item.right - bounds.right + 12;
-  }, [active]);
-
-  return (
-    <nav ref={strip} aria-label="Trạng thái đơn hàng" className="scrollbar-hide sticky top-0 z-30 -mx-2 flex items-center gap-1.5 overflow-x-auto overscroll-x-contain border-y border-blue-700 bg-blue-600 px-3 py-1.5 shadow-sm" onTouchStart={(event) => event.stopPropagation()}>
-      {tabs.map(({ id, label, count }) => (
-        <button key={id} type="button" aria-pressed={active === id} onClick={() => onSelect(id)} className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold leading-tight transition-colors ${active === id ? 'border-white bg-white text-blue-700 shadow-sm' : 'border-blue-400 bg-blue-500 text-white active:bg-blue-400'}`}>
-          {label}
-          <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${active === id ? 'bg-blue-600 text-white' : 'bg-blue-700/80 text-blue-50'}`}>{count}</span>
-        </button>
-      ))}
-    </nav>
-  );
+  return null;
 }
 
 export function MobileQuickOrderButton({ onClick }: { onClick: () => void }) {
@@ -239,5 +219,30 @@ export function MobileQuickOrderButton({ onClick }: { onClick: () => void }) {
     <button type="button" onClick={onClick} aria-label="Tạo đơn nhanh" className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-40 grid size-14 place-items-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-900/30 active:bg-blue-700">
       <Plus className="size-7" aria-hidden="true" />
     </button>
+  );
+}
+
+export function MobileQuickOrderShortcuts({ onProducts, onUnprocessed }: { onProducts: () => void; onUnprocessed: () => void }) {
+  return (
+    <div className="fixed bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 z-40 flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={onProducts}
+        aria-label="Mở sản phẩm trong đơn"
+        title="SẢN PHẨM TRONG ĐƠN"
+        className="grid size-11 place-items-center rounded-full bg-orange-500 text-white shadow-lg shadow-orange-900/30 active:bg-orange-600"
+      >
+        <ShoppingCart className="size-[22px]" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={onUnprocessed}
+        aria-label="Mở đơn chưa xử lý"
+        title="ĐƠN CHƯA XỬ LÝ"
+        className="grid size-11 place-items-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-900/30 active:bg-emerald-700"
+      >
+        <ShoppingCart className="size-[22px]" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
