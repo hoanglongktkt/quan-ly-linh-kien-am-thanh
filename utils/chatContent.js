@@ -47,7 +47,7 @@ export function parseChatContent(content, messageType = '') {
       // Rich message của Shopee thay đổi lớp bọc giữa các loại payload; duyệt mọi
       // trường với giới hạn độ sâu/số node để không bỏ sót chuỗi JSON lồng nhau.
       Object.entries(value).forEach(([key, nested]) => {
-        const textField = /^(?:text|caption|description|message)$/i.test(key);
+        const textField = /^(?:text|caption|description|message|content|source_content|message_content|plain_text|body|value)$/i.test(key);
         visit(nested, depth + 1, textField);
       });
     }

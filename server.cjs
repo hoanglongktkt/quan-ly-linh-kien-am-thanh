@@ -82813,7 +82813,7 @@ function parseChatContent(content, messageType = "") {
       }
       nodes.push(value);
       Object.entries(value).forEach(([key, nested]) => {
-        const textField = /^(?:text|caption|description|message)$/i.test(key);
+        const textField = /^(?:text|caption|description|message|content|source_content|message_content|plain_text|body|value)$/i.test(key);
         visit(nested, depth + 1, textField);
       });
     }

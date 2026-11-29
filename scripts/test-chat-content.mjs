@@ -64,6 +64,21 @@ test('finds rich links and identifiers below unknown wrapper keys', () => {
   assert.equal(parsed.url, 'https://shopee.vn/product/456/123456789012345678');
 });
 
+test('reads seller messages from alternate Shopee text wrappers', () => {
+  assert.equal(
+    parseChatContent({ content: { message: 'ngang nhau thôi a, nếu cần mạnh anh thay 8 sò 1 bên' } }).text,
+    'ngang nhau thôi a, nếu cần mạnh anh thay 8 sò 1 bên',
+  );
+  assert.equal(
+    parseChatContent({ source_content: 'nâng tụ nữa', sender_type: 'shop' }).text,
+    'nâng tụ nữa',
+  );
+  assert.equal(
+    parseChatContent({ body: JSON.stringify({ message_content: 'Shop đã kiểm tra giúp anh.' }) }).text,
+    'Shop đã kiểm tra giúp anh.',
+  );
+});
+
 test('preserves image and sticker messages and rejects unsafe links', () => {
   assert.equal(parseChatContent({ type: 'image', content: { url: 'https://example.com/photo.jpg' } }).imageUrl, 'https://example.com/photo.jpg');
   assert.equal(parseChatContent({ type: 'sticker' }).kind, 'sticker');
