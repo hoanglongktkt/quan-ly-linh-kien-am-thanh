@@ -82980,19 +82980,48 @@ function asRecord(value) {
 }
 function unwrapData(payload) {
   const raw = payload?.data;
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (asRecord(parsed)) return parsed;
+    } catch {
+    }
+  }
   if (asRecord(raw)) return raw;
   return payload && typeof payload === "object" ? payload : {};
 }
+function walkRecords(root, maxDepth = 10, maxNodes = 300) {
+  const records = [];
+  const seen = /* @__PURE__ */ new Set();
+  const visit = (value, depth) => {
+    if (value == null || depth > maxDepth || records.length >= maxNodes) return;
+    if (typeof value !== "object" || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    records.push(value);
+    for (const nested of Object.values(value)) visit(nested, depth + 1);
+  };
+  visit(root, 0);
+  return records;
+}
 function pickMessageNode(data) {
-  const content = asRecord(data?.content);
-  if (content && (content.conversation_id || content.message_id || content.from_id)) {
-    return content;
+  const records = walkRecords(data);
+  return records.map((record, index) => ({
+    record,
+    index,
+    score: (record.conversation_id || record.conversationId ? 8 : 0) + (record.message_id || record.messageId || record.msg_id ? 6 : 0) + (record.from_id || record.from_user_id || record.sender_id ? 3 : 0) + (record.content != null || record.message != null || record.text != null ? 1 : 0)
+  })).sort((a, b) => b.score - a.score || a.index - b.index)[0]?.record || data;
+}
+function firstValue(records, keys) {
+  for (const record of records) {
+    for (const key of keys) {
+      if (record[key] != null && record[key] !== "") return record[key];
+    }
   }
-  const message = asRecord(data?.message);
-  if (message && (message.conversation_id || message.message_id || message.from_id)) {
-    return message;
-  }
-  return data;
+  return void 0;
 }
 function plainText(value) {
   if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
@@ -83032,11 +83061,15 @@ function normalizeStoredContent(raw, messageType) {
   }
   return { type: messageType || "unknown", message_type: messageType || "unknown" };
 }
-function resolveSenderType(shopId, msg) {
-  const fromShop = Number(msg.from_shop_id ?? msg.from_shopid);
-  const toShop = Number(msg.to_shop_id ?? msg.to_shopid);
+function resolveSenderType(shopId, msg, records = []) {
+  const fromShop = Number(msg.from_shop_id ?? msg.from_shopid ?? firstValue(records, ["from_shop_id", "from_shopid"]));
+  const toShop = Number(msg.to_shop_id ?? msg.to_shopid ?? firstValue(records, ["to_shop_id", "to_shopid"]));
+  const fromId = Number(msg.from_id ?? msg.from_user_id ?? msg.sender_id ?? firstValue(records, ["from_id", "from_user_id", "sender_id"]));
+  const toId = Number(msg.to_id ?? msg.to_user_id ?? firstValue(records, ["to_id", "to_user_id"]));
   if (Number.isFinite(fromShop) && fromShop > 0 && fromShop === shopId) return "shop";
   if (Number.isFinite(toShop) && toShop > 0 && toShop === shopId) return "customer";
+  if (Number.isFinite(fromId) && fromId > 0 && fromId === shopId) return "shop";
+  if (Number.isFinite(toId) && toId > 0 && toId === shopId) return "customer";
   const role = String(
     msg.sender_role || msg.from_type || msg.user_type || msg.sender || msg.source || ""
   ).trim().toLowerCase();
@@ -83118,33 +83151,47 @@ async function ingestShopeeChatPush(payload) {
   try {
     const envelope = payload && typeof payload === "object" ? payload : {};
     const data = unwrapData(envelope);
+    const records = walkRecords(data);
     const msg = pickMessageNode(data);
     const code = Number(envelope.code ?? data.code);
-    const shopId = Number(envelope.shop_id ?? data.shop_id ?? msg.shop_id);
+    const shopId = Number(envelope.shop_id ?? data.shop_id ?? msg.shop_id ?? firstValue(records, ["shop_id", "shopId"]));
     const conversationId = String(
-      msg.conversation_id ?? data.conversation_id ?? ""
+      msg.conversation_id ?? msg.conversationId ?? data.conversation_id ?? data.conversationId ?? firstValue(records, ["conversation_id", "conversationId"]) ?? ""
     ).trim();
     if (!Number.isFinite(shopId) || !conversationId) {
+      const fieldState = {
+        code: Number.isFinite(code) ? code : null,
+        hasShopId: Number.isFinite(shopId),
+        hasConversationId: Boolean(conversationId),
+        recordCount: records.length,
+        topLevelKeys: Object.keys(envelope).slice(0, 30),
+        dataKeys: Object.keys(data).slice(0, 30)
+      };
       logChatError(
         "[Shopee Chat Webhook] B\u1ECF qua push thi\u1EBFu shop_id ho\u1EB7c conversation_id",
-        `code=${Number.isFinite(code) ? code : "?"}`
+        JSON.stringify(fieldState)
       );
       return { ok: false, skipped: true };
     }
-    const senderType = resolveSenderType(shopId, msg);
-    const messageType = String(msg.message_type || msg.type || data.type || "text").trim();
-    const content = normalizeStoredContent(msg.content ?? data.content ?? msg, messageType);
-    const messageId = toShopeeId(msg.message_id ?? msg.msg_id ?? data.message_id) || `push-${shopId}-${conversationId}-${Number(envelope.timestamp) || Date.now()}`;
+    const senderType = resolveSenderType(shopId, msg, records);
+    const messageType = String(
+      msg.message_type || msg.messageType || msg.type || data.type || firstValue(records, ["message_type", "messageType", "type"]) || "text"
+    ).trim();
+    const content = normalizeStoredContent(
+      msg.content ?? msg.message ?? msg.text ?? data.content ?? data.message ?? data.text ?? firstValue(records, ["content", "message", "text", "source_content", "message_content", "plain_text", "body"]) ?? msg,
+      messageType
+    );
+    const messageId = toShopeeId(msg.message_id ?? msg.messageId ?? msg.msg_id ?? data.message_id ?? data.messageId ?? firstValue(records, ["message_id", "messageId", "msg_id"])) || `push-${shopId}-${conversationId}-${Number(envelope.timestamp) || Date.now()}`;
     const customerName = String(
-      msg.from_user_name || msg.buyer_name || msg.user_name || msg.from_name || ""
+      msg.from_user_name || msg.buyer_name || msg.user_name || msg.from_name || firstValue(records, ["from_user_name", "buyer_name", "user_name", "from_name"]) || ""
     ).trim();
     const customerAvatar = String(
-      msg.from_user_avatar || msg.buyer_avatar || msg.avatar || ""
+      msg.from_user_avatar || msg.buyer_avatar || msg.avatar || firstValue(records, ["from_user_avatar", "buyer_avatar", "avatar"]) || ""
     ).trim();
     const saved = await recordChatMessage({
       shopId,
       conversationId,
-      customerId: resolveCustomerId(senderType, msg),
+      customerId: resolveCustomerId(senderType, { ...msg, from_id: msg.from_id ?? firstValue(records, ["from_id", "from_user_id", "user_id"]), to_id: msg.to_id ?? firstValue(records, ["to_id", "to_user_id"]) }),
       customerName,
       customerAvatar,
       messageId,
@@ -83160,7 +83207,7 @@ async function ingestShopeeChatPush(payload) {
       );
     } catch {
     }
-    if (saved.created && senderType === "customer") {
+    if (saved.created) {
       try {
         const { broadcastNewMessage: broadcastNewMessage2 } = await Promise.resolve().then(() => (init_chatSseController(), chatSseController_exports));
         broadcastNewMessage2(shopId, conversationId, {
