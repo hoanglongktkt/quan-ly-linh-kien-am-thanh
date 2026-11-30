@@ -8393,15 +8393,10 @@ export default function OrderManager({
         throw new Error('Chưa đăng nhập — không thể cập nhật đơn đã quét.');
       }
 
+      // Mỗi dòng chỉ gửi mã thực tế đã quét; không gửi thêm orderSn/tracking/id
+      // vì backend sẽ xử lý từng phần tử như một lượt quét riêng.
       const pickCodes = (items: ScanVerifiedItem[]) =>
-        [
-          ...new Set(
-            items
-              .flatMap((i) => [i.code, i.orderSn, i.trackingNumber, i.orderId])
-              .map((c) => String(c || '').trim())
-              .filter(Boolean),
-          ),
-        ];
+        [...new Set(items.map((item) => String(item.code || '').trim()).filter(Boolean))];
 
       const huyCodes = pickCodes(cancelled);
       const hoanCodes = pickCodes(returned);
