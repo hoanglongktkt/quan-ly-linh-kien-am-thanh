@@ -247,7 +247,7 @@ export function MobileQuickOrderShortcuts({ onProducts, onUnprocessed }: { onPro
         onClick={onUnprocessed}
         aria-label="Mở đơn chưa xử lý"
         title="ĐƠN CHƯA XỬ LÝ"
-        className="grid size-11 place-items-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-900/30 active:bg-emerald-700"
+        className="max-md:hidden grid size-11 place-items-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-900/30 active:bg-emerald-700"
       >
         <ShoppingCart className="size-[22px]" aria-hidden="true" />
       </button>
