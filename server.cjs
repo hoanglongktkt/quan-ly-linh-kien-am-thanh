@@ -85190,6 +85190,81 @@ function createSerialWriteQueue() {
   };
 }
 
+// modules/orders/processedCancelAlert.ts
+var PROCESSED_CANCEL_ALERT_PENDING = "processed_cancel_alert_pending";
+var PROCESSED_CANCEL_ALERT_AT = "processed_cancel_alert_at";
+var CANCEL_RAW_STATUSES = /* @__PURE__ */ new Set(["CANCELLED"]);
+var CANCEL_LOCAL_STATUSES = /* @__PURE__ */ new Set(["cancelled"]);
+var VN_TIME_ZONE = "Asia/Ho_Chi_Minh";
+function truthyFlag(value) {
+  if (value === true || value === 1) return true;
+  if (typeof value !== "string") return false;
+  return ["true", "1", "yes"].includes(value.trim().toLowerCase());
+}
+function rawStatus(order) {
+  return String(order?.shopee_order_status || order?.order_status || "").trim().toUpperCase();
+}
+function localDateKey(value) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: VN_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(value);
+}
+function coerceAlertDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const ms = value < 1e10 ? value * 1e3 : value;
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  if (value != null && String(value).trim()) {
+    const date = new Date(String(value));
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  return null;
+}
+function isProcessedOrder(order) {
+  return truthyFlag(order?.isPrinted) || truthyFlag(order?.is_printed) || truthyFlag(order?.is_handed_over) || truthyFlag(order?.isHandedOverToCarrier) || truthyFlag(order?.is_handed_over_to_carrier) || truthyFlag(order?.is_handed_over_to_courier);
+}
+function shouldCreateProcessedCancelAlert({
+  current,
+  incoming,
+  incomingRaw,
+  eventAt,
+  now = /* @__PURE__ */ new Date()
+}) {
+  const before = current || {};
+  const next = incoming || {};
+  const nextRaw = String(incomingRaw || rawStatus(next)).trim().toUpperCase();
+  const previousRaw = rawStatus(before);
+  if (!CANCEL_RAW_STATUSES.has(nextRaw)) return false;
+  if (CANCEL_RAW_STATUSES.has(previousRaw) || CANCEL_LOCAL_STATUSES.has(String(before.status || "").toLowerCase())) return false;
+  if (!isProcessedOrder(before)) return false;
+  if (truthyFlag(before[PROCESSED_CANCEL_ALERT_PENDING])) return false;
+  const beforeData = before.data && typeof before.data === "object" ? before.data : {};
+  const previousAlertAt = before[PROCESSED_CANCEL_ALERT_AT] ?? beforeData[PROCESSED_CANCEL_ALERT_AT];
+  if ((before[PROCESSED_CANCEL_ALERT_PENDING] === false || beforeData[PROCESSED_CANCEL_ALERT_PENDING] === false) && previousAlertAt) return false;
+  const occurredAt = eventAt || coerceAlertDate(
+    next.last_shopee_update_at ?? next.update_time ?? next.updateTime ?? next.date
+  ) || now;
+  if (localDateKey(occurredAt) !== localDateKey(now)) return false;
+  const processedAt = coerceAlertDate(
+    before.lastPrintedAt ?? before.last_printed_at ?? before.printedAt ?? before.printed_at ?? before.handedOverAt ?? before.handed_over_at ?? beforeData.lastPrintedAt ?? beforeData.last_printed_at ?? beforeData.printedAt ?? beforeData.printed_at ?? beforeData.handedOverAt ?? beforeData.handed_over_at
+  );
+  return !processedAt || localDateKey(processedAt) === localDateKey(occurredAt);
+}
+function buildProcessedCancelAlertPatch(at = /* @__PURE__ */ new Date()) {
+  const iso = at.toISOString();
+  return {
+    [PROCESSED_CANCEL_ALERT_PENDING]: true,
+    [PROCESSED_CANCEL_ALERT_AT]: at,
+    [`data.${PROCESSED_CANCEL_ALERT_PENDING}`]: true,
+    [`data.${PROCESSED_CANCEL_ALERT_AT}`]: iso
+  };
+}
+
 // src/db/mongoStore.ts
 var import_fs6 = __toESM(require("fs"), 1);
 var import_path7 = __toESM(require("path"), 1);
@@ -85409,6 +85484,9 @@ var OrderSchema = new import_mongoose9.Schema(
     /** YCTH mới chưa toast trên UI */
     return_alert_pending: { type: Boolean, default: false, index: true },
     return_alert_at: { type: Date, default: null },
+    /** Cảnh báo đơn đã in/bàn giao nhưng hủy trong cùng ngày. */
+    processed_cancel_alert_pending: { type: Boolean, default: false },
+    processed_cancel_alert_at: { type: Date, default: null },
     /** Shopee package_number (OFG...) — bắt buộc cho create_shipping_document / logistics */
     packageNumber: { type: String, default: null, index: true },
     shipping_carrier: { type: String, default: null, index: true },
@@ -85420,6 +85498,8 @@ var OrderSchema = new import_mongoose9.Schema(
     isPrinted: { type: Boolean, default: false },
     /** Thời điểm user bấm In thành công — vĩnh viễn, sync Shopee KHÔNG ghi đè. */
     printedAt: { type: Date, default: null },
+    /** Mốc in thành công gần nhất, không xóa khi reset trạng thái "Chưa in". */
+    lastPrintedAt: { type: Date, default: null },
     /** PDF đã tải sẵn vào kho nội bộ — BG worker; KHÔNG đồng nghĩa đã in giấy */
     hasPdf: { type: Boolean, default: false },
     /** URL PDF vận đơn nội bộ (ERP cache) — BG worker ghi sau xác nhận */
@@ -87289,6 +87369,12 @@ var INTERNAL_FLAG_KEYS = /* @__PURE__ */ new Set([
   "isPrinted",
   "printedAt",
   "printed_at",
+  "lastPrintedAt",
+  "last_printed_at",
+  "processed_cancel_alert_pending",
+  "processed_cancel_alert_at",
+  "data.processed_cancel_alert_pending",
+  "data.processed_cancel_alert_at",
   "hasPdf",
   "readyToPrint",
   "isPrepared",
@@ -87503,8 +87589,8 @@ function documentShopAlreadyWorked(doc) {
   if (!doc) return false;
   return documentIsPrepared(doc) || doc.isPrinted === true || doc.data?.isPrinted === true || doc.is_handed_over === true || doc.data?.is_handed_over === true;
 }
-function pinReadyToShipAwaitingPrepStatus($set, rawStatus) {
-  const raw = String(rawStatus || "").toUpperCase();
+function pinReadyToShipAwaitingPrepStatus($set, rawStatus2) {
+  const raw = String(rawStatus2 || "").toUpperCase();
   const early = raw === "READY_TO_SHIP" || raw === "RETRY_SHIP" || raw === "UNPAID" || raw === "PENDING" || raw === "IN_REVIEW" || raw === "FRAUD_CHECK" || raw === "INVOICE_PENDING";
   if (!early) return;
   const st = String($set.status || "").trim();
@@ -87776,10 +87862,10 @@ async function bulkUpsertOrdersToStore(orders) {
     const identityShop = String(order.shopId ?? order.shop_id ?? "").trim();
     const canonicalId = identityIds.get(identityShop + ":" + orderSn);
     const _id = canonicalId || id || "shopee-" + orderSn;
-    const rawStatus = String(
+    const rawStatus2 = String(
       order.shopee_order_status || order.order_status || ""
     ).trim().toUpperCase();
-    if (!rawStatus) {
+    if (!rawStatus2) {
       console.warn(
         `[MongoDB] upsert THI\u1EBEU shopee_order_status \u2014 order_sn=${orderSn || _id} (v\u1EABn l\u01B0u c\xE1c field kh\xE1c)`
       );
@@ -87791,7 +87877,7 @@ async function bulkUpsertOrdersToStore(orders) {
     const shopIdStr = order.shopId != null ? String(order.shopId).trim() : "";
     const forceShopId = order._shop_owner_verified === true || order._force_shop_id === true;
     const isWebhookStub = order._webhook_stub === true;
-    const stubThinStatus = isWebhookStub && (!rawStatus || WEBHOOK_STUB_THIN_RAW.has(rawStatus));
+    const stubThinStatus = isWebhookStub && (!rawStatus2 || WEBHOOK_STUB_THIN_RAW.has(rawStatus2));
     const stubInsertStatic = {};
     const trackingIntent = trackingPayloadIntent(order);
     const channelStr = order.channel != null ? String(order.channel).trim() : "shopee";
@@ -87822,16 +87908,16 @@ async function bulkUpsertOrdersToStore(orders) {
       $set.shopId = shopIdStr;
       $set["data.shopId"] = shopIdStr;
     }
-    if (rawStatus) {
+    if (rawStatus2) {
       if (stubThinStatus) {
-        stubInsertStatic.shopee_order_status = rawStatus;
-        stubInsertStatic["data.shopee_order_status"] = rawStatus;
+        stubInsertStatic.shopee_order_status = rawStatus2;
+        stubInsertStatic["data.shopee_order_status"] = rawStatus2;
       } else {
-        $set.shopee_order_status = rawStatus;
-        $set["data.shopee_order_status"] = rawStatus;
+        $set.shopee_order_status = rawStatus2;
+        $set["data.shopee_order_status"] = rawStatus2;
       }
     }
-    const leftPickupPhase = rawStatus === "SHIPPED" || rawStatus === "TO_CONFIRM_RECEIVE" || rawStatus === "COMPLETED" || rawStatus === "CANCELLED" || rawStatus === "IN_CANCEL" || rawStatus === "TO_RETURN" || rawStatus === "RETURN";
+    const leftPickupPhase = rawStatus2 === "SHIPPED" || rawStatus2 === "TO_CONFIRM_RECEIVE" || rawStatus2 === "COMPLETED" || rawStatus2 === "CANCELLED" || rawStatus2 === "IN_CANCEL" || rawStatus2 === "TO_RETURN" || rawStatus2 === "RETURN";
     if (leftPickupPhase) {
       $set.is_handed_over = false;
       $set["data.is_handed_over"] = false;
@@ -87841,21 +87927,21 @@ async function bulkUpsertOrdersToStore(orders) {
       $set["data.handed_over_source"] = null;
       $set["data.handedOverSource"] = null;
     }
-    const forceShipping = rawStatus === "SHIPPED" || rawStatus === "TO_CONFIRM_RECEIVE";
-    const forceCompleted = rawStatus === "COMPLETED";
-    const forceCancelled = rawStatus === "CANCELLED" || rawStatus === "IN_CANCEL";
-    const forceToReturn = rawStatus === "TO_RETURN" || rawStatus === "RETURN";
+    const forceShipping = rawStatus2 === "SHIPPED" || rawStatus2 === "TO_CONFIRM_RECEIVE";
+    const forceCompleted = rawStatus2 === "COMPLETED";
+    const forceCancelled = rawStatus2 === "CANCELLED" || rawStatus2 === "IN_CANCEL";
+    const forceToReturn = rawStatus2 === "TO_RETURN" || rawStatus2 === "RETURN";
     if (forceShipping) {
       $set.status = "shipping";
       $set["data.status"] = "shipping";
       console.log(
-        `[MongoDB] FORCE shipping order_sn=${orderSn || _id} raw=${rawStatus} shopId=${shopIdStr || "-"} clear_is_handed_over=true`
+        `[MongoDB] FORCE shipping order_sn=${orderSn || _id} raw=${rawStatus2} shopId=${shopIdStr || "-"} clear_is_handed_over=true`
       );
     } else if (forceCompleted) {
       $set.status = "completed";
       $set["data.status"] = "completed";
       console.log(
-        `[MongoDB] FORCE completed order_sn=${orderSn || _id} raw=${rawStatus} shopId=${shopIdStr || "-"}`
+        `[MongoDB] FORCE completed order_sn=${orderSn || _id} raw=${rawStatus2} shopId=${shopIdStr || "-"}`
       );
     } else if (forceCancelled) {
       $set.status = "cancelled";
@@ -87874,10 +87960,10 @@ async function bulkUpsertOrdersToStore(orders) {
     }
     if (!forceShipping && !forceCompleted && !forceCancelled && !forceToReturn && order.status != null && String(order.status).trim()) {
       let st = String(order.status).trim();
-      if (st === "shipping" && (rawStatus === "PROCESSED" || rawStatus === "READY_TO_SHIP" || rawStatus === "RETRY_SHIP")) {
-        st = rawStatus === "PROCESSED" ? "processed" : "unprocessed";
+      if (st === "shipping" && (rawStatus2 === "PROCESSED" || rawStatus2 === "READY_TO_SHIP" || rawStatus2 === "RETRY_SHIP")) {
+        st = rawStatus2 === "PROCESSED" ? "processed" : "unprocessed";
         console.warn(
-          `[MongoDB] BLOCK orphan shipping\u2192${st} order_sn=${orderSn || _id} raw=${rawStatus}`
+          `[MongoDB] BLOCK orphan shipping\u2192${st} order_sn=${orderSn || _id} raw=${rawStatus2}`
         );
       }
       if (stubThinStatus) {
@@ -88108,8 +88194,8 @@ async function bulkUpsertOrdersToStore(orders) {
     if (forceShipping) {
       $set.status = "shipping";
       $set["data.status"] = "shipping";
-      $set.shopee_order_status = rawStatus;
-      $set["data.shopee_order_status"] = rawStatus;
+      $set.shopee_order_status = rawStatus2;
+      $set["data.shopee_order_status"] = rawStatus2;
     } else if (forceCompleted) {
       $set.status = "completed";
       $set["data.status"] = "completed";
@@ -88118,8 +88204,8 @@ async function bulkUpsertOrdersToStore(orders) {
     } else if (forceCancelled) {
       $set.status = "cancelled";
       $set["data.status"] = "cancelled";
-      $set.shopee_order_status = rawStatus;
-      $set["data.shopee_order_status"] = rawStatus;
+      $set.shopee_order_status = rawStatus2;
+      $set["data.shopee_order_status"] = rawStatus2;
     } else if (forceToReturn) {
       const keptReturn = String($set.status || order.status || "");
       const nextReturn = keptReturn === "return_received" ? "return_received" : "return_pending";
@@ -88254,12 +88340,12 @@ async function bulkUpsertOrdersToStore(orders) {
       delete $setOnInsert["data.has_tracking"];
     }
     if (!forceShipping && !forceCompleted && !forceCancelled && !forceToReturn) {
-      pinReadyToShipAwaitingPrepStatus($set, rawStatus);
+      pinReadyToShipAwaitingPrepStatus($set, rawStatus2);
     }
     console.log("D\u1EEF li\u1EC7u chu\u1EA9n b\u1ECB l\u01B0u DB (upsert $set + $setOnInsert):", {
       _id,
       orderSn,
-      shopee_order_status: rawStatus || null,
+      shopee_order_status: rawStatus2 || null,
       status_local: order.status || null,
       tracking_no: usableTn,
       has_tracking: trackingIntent === "present" ? true : trackingIntent === "explicit_empty" ? false : "(gi\u1EEF)",
@@ -88326,6 +88412,10 @@ async function bulkUpsertOrdersToStore(orders) {
           "data.isWarehouseReturnReceived": 1,
           return_alert_pending: 1,
           "data.return_alert_pending": 1,
+          processed_cancel_alert_pending: 1,
+          processed_cancel_alert_at: 1,
+          "data.processed_cancel_alert_pending": 1,
+          "data.processed_cancel_alert_at": 1,
           return_sn: 1,
           "data.return_sn": 1,
           tracking_no: 1,
@@ -88338,6 +88428,14 @@ async function bulkUpsertOrdersToStore(orders) {
           "data.isPrepared": 1,
           isPrinted: 1,
           "data.isPrinted": 1,
+          printedAt: 1,
+          lastPrintedAt: 1,
+          "data.printedAt": 1,
+          "data.lastPrintedAt": 1,
+          "data.last_printed_at": 1,
+          handedOverAt: 1,
+          "data.handedOverAt": 1,
+          "data.handed_over_at": 1,
           is_handed_over: 1,
           "data.is_handed_over": 1,
           shopee_order_status: 1,
@@ -88421,6 +88519,17 @@ async function bulkUpsertOrdersToStore(orders) {
           const $set = item.op?.updateOne?.update?.$set;
           const $setOnInsert = item.op?.updateOne?.update?.$setOnInsert;
           if (!$set) continue;
+          const incomingRawForAlert = String(
+            $set.shopee_order_status || $set["data.shopee_order_status"] || ""
+          ).toUpperCase();
+          if (current && shouldCreateProcessedCancelAlert({
+            current,
+            incoming: $set,
+            incomingRaw: incomingRawForAlert,
+            eventAt: item.updateAt
+          })) {
+            Object.assign($set, buildProcessedCancelAlertPatch(item.updateAt || /* @__PURE__ */ new Date()));
+          }
           stripWarehouseProtectedKeysFromSet($set);
           scrubEmptyProductListsFromSet($set);
           if (current && item.updateAt && $set.last_shopee_update_at == null && !current.last_shopee_update_at) {
@@ -88908,8 +89017,11 @@ async function markOrdersPrintedInStore(orderSns, isPrinted, meta) {
   };
   if (printed) {
     $set.printedAt = now;
+    $set.lastPrintedAt = now;
     $set["data.printedAt"] = now;
     $set["data.printed_at"] = now;
+    $set["data.lastPrintedAt"] = now;
+    $set["data.last_printed_at"] = now;
     $set.hasPdf = true;
     $set["data.hasPdf"] = true;
     $set["data.readyToPrint"] = true;
@@ -89218,6 +89330,52 @@ async function finishOrderStockRestoreInStore(orderSn, restored) {
     runValidators: false
   }).lean();
   return Boolean(result);
+}
+async function listPendingProcessedCancelAlertsFromStore() {
+  if (!isMongoReady()) return [];
+  requireMongo();
+  try {
+    const docs = await OrderModel.find({ processed_cancel_alert_pending: true }).select({
+      orderSn: 1,
+      shopId: 1,
+      processed_cancel_alert_at: 1,
+      shopee_order_status: 1,
+      isPrinted: 1,
+      is_handed_over: 1
+    }).sort({ processed_cancel_alert_at: -1 }).limit(30).lean();
+    return (docs || []).map((doc) => {
+      const orderSn = String(doc?.orderSn || "").trim();
+      const basis = doc?.isPrinted && doc?.is_handed_over ? "printed_and_handed_over" : doc?.is_handed_over ? "handed_over" : "printed";
+      const at = doc?.processed_cancel_alert_at;
+      return {
+        id: `pca-${orderSn}`,
+        orderSn,
+        shopId: String(doc?.shopId || "").trim(),
+        createdAt: at ? new Date(at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        basis,
+        rawStatus: String(doc?.shopee_order_status || "CANCELLED")
+      };
+    }).filter((item) => item.orderSn);
+  } catch (err) {
+    console.warn("[ProcessedCancelAlert] list failed:", err?.message || err);
+    return [];
+  }
+}
+async function ackProcessedCancelAlertsInStore(orderSns) {
+  if (!isMongoReady()) return 0;
+  requireMongo();
+  const sns = [...new Set((Array.isArray(orderSns) ? orderSns : []).map((value) => String(value || "").replace(/^pca-/i, "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
+  if (!sns.length) return 0;
+  try {
+    const result = await OrderModel.updateMany(
+      { orderSn: { $in: sns }, processed_cancel_alert_pending: true },
+      { $set: { processed_cancel_alert_pending: false, "data.processed_cancel_alert_pending": false } }
+    );
+    return Number(result?.modifiedCount || 0);
+  } catch (err) {
+    console.warn("[ProcessedCancelAlert] ack failed:", err?.message || err);
+    return 0;
+  }
 }
 async function listPendingReturnAlertsFromStore() {
   if (!isMongoReady()) return [];
@@ -90630,11 +90788,11 @@ function hydrateOrderFromMongoDoc(d) {
   const pkg = String(
     d?.packageNumber || data.packageNumber || data.package_number || d?.package_number || ""
   ).trim();
-  const rawStatus = String(d?.shopee_order_status || data.shopee_order_status || "").trim().toUpperCase();
+  const rawStatus2 = String(d?.shopee_order_status || data.shopee_order_status || "").trim().toUpperCase();
   const carrier = String(
     d?.shipping_carrier || data.shipping_carrier || data.checkout_shipping_carrier || ""
   ).trim();
-  const leftHandoverPhase = rawStatus === "SHIPPED" || rawStatus === "TO_CONFIRM_RECEIVE" || rawStatus === "COMPLETED" || rawStatus === "CANCELLED" || rawStatus === "IN_CANCEL" || rawStatus === "TO_RETURN" || d?.status === "shipping" || d?.status === "completed" || data.status === "shipping" || data.status === "completed";
+  const leftHandoverPhase = rawStatus2 === "SHIPPED" || rawStatus2 === "TO_CONFIRM_RECEIVE" || rawStatus2 === "COMPLETED" || rawStatus2 === "CANCELLED" || rawStatus2 === "IN_CANCEL" || rawStatus2 === "TO_RETURN" || d?.status === "shipping" || d?.status === "completed" || data.status === "shipping" || data.status === "completed";
   const handed = leftHandoverPhase ? false : d?.is_handed_over === true || data.is_handed_over === true || data.isHandedOverToCarrier === true || data.is_handed_over_to_carrier === true || data.is_handed_over_to_courier === true || String(data.local_status || data.localStatus || data.internal_status || "").toUpperCase() === "HANDED_OVER";
   const localRaw = String(
     data.local_status || data.localStatus || data.internal_status || ""
@@ -90663,7 +90821,7 @@ function hydrateOrderFromMongoDoc(d) {
     orderSn: sn || data.orderSn || data.order_sn,
     order_sn: sn || data.order_sn || data.orderSn,
     status: d?.status != null ? d.status : data.status,
-    shopee_order_status: rawStatus || data.shopee_order_status || void 0,
+    shopee_order_status: rawStatus2 || data.shopee_order_status || void 0,
     channel: channelHydrated || void 0,
     source: d?.source || data.source || void 0,
     shopId: shopIdHydrated,
@@ -129388,8 +129546,8 @@ function loadScanBgQueueFromDisk() {
       const code = String(j?.code || "").trim();
       const codeKey = normalizeScanBgKey(code || j?.codeKey || "");
       if (!code || !codeKey || scanBgJobKeys.has(codeKey)) continue;
-      const rawStatus = String(j?.status || "pending");
-      let status = rawStatus === "running" || rawStatus === "pending" ? "pending" : rawStatus === "failed" ? "failed" : rawStatus === "skipped" ? "skipped" : "done";
+      const rawStatus2 = String(j?.status || "pending");
+      let status = rawStatus2 === "running" || rawStatus2 === "pending" ? "pending" : rawStatus2 === "failed" ? "failed" : rawStatus2 === "skipped" ? "skipped" : "done";
       if (status !== "pending") {
         if (j?.notified) continue;
       }
@@ -138491,6 +138649,29 @@ async function getReturnAlerts(_req, res) {
     });
   }
 }
+async function getProcessedCancelAlerts(_req, res) {
+  try {
+    const alerts2 = await listPendingProcessedCancelAlertsFromStore();
+    return res.json({
+      success: true,
+      count: alerts2.length,
+      unnotified: alerts2,
+      message: alerts2.length > 0 ? "C\xF3 \u0111\u01A1n \u0111\xE3 in ho\u1EB7c b\xE0n giao \u0110VVC nh\u01B0ng b\u1ECB h\u1EE7y trong ng\xE0y!" : void 0
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error?.message || "processed_cancel_alerts_failed", count: 0, unnotified: [] });
+  }
+}
+async function ackProcessedCancelAlertsApi(req, res) {
+  try {
+    const raw = Array.isArray(req.body?.orderSns) ? req.body.orderSns : req.body?.ids;
+    const orderSns = Array.isArray(raw) ? raw : [];
+    const acked = await ackProcessedCancelAlertsInStore(orderSns);
+    return res.json({ success: true, acked, mongoAcked: acked });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error?.message || "processed_cancel_alerts_ack_failed" });
+  }
+}
 async function ackReturnAlertsApi(req, res) {
   try {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids : Array.isArray(req.body?.orderSns) ? req.body.orderSns : [];
@@ -140218,6 +140399,8 @@ router20.get("/scan-bg-status", h5(getScanBgStatus));
 router20.post("/scan-bg-ack", h5(ackScanBg));
 router20.get("/return-alerts", h5(getReturnAlerts));
 router20.post("/return-alerts-ack", h5(ackReturnAlertsApi));
+router20.get("/processed-cancel-alerts", h5(getProcessedCancelAlerts));
+router20.post("/processed-cancel-alerts-ack", h5(ackProcessedCancelAlertsApi));
 router20.post("/scan-bulk-update", h5(scanBulkUpdate));
 router20.post("/parse-address", h5(parseOrderAddress));
 router20.post("/confirm-return-received", h5(confirmReturnReceived));
@@ -152797,8 +152980,8 @@ function promoteRawStatusFromLogistics(order, logisticsStatus) {
   }
   return false;
 }
-function mapShopeeStatusToLocal(rawStatus, opts) {
-  const raw = String(rawStatus || "").toUpperCase();
+function mapShopeeStatusToLocal(rawStatus2, opts) {
+  const raw = String(rawStatus2 || "").toUpperCase();
   const logistics = String(opts?.logisticsStatus || "").toUpperCase();
   if (raw === "TO_RETURN") return "return_pending";
   if (logistics && isShopeeRtsLogistics(logistics)) return "cancelled";
@@ -153133,8 +153316,8 @@ function shopeeItemPurchasedQty(it) {
   return Math.max(0, Number(it?.model_quantity_purchased ?? it?.model_quantity ?? it?.quantity ?? 0));
 }
 function detectShopeePartialCancellation(rawOrder, activeItems) {
-  const rawStatus = String(rawOrder?.order_status || rawOrder?.status || "").toUpperCase();
-  if (rawStatus === "CANCELLED") return false;
+  const rawStatus2 = String(rawOrder?.order_status || rawOrder?.status || "").toUpperCase();
+  if (rawStatus2 === "CANCELLED") return false;
   const itemList = Array.isArray(rawOrder?.item_list) ? rawOrder.item_list : [];
   const cancelledUnits = itemList.reduce((sum, it) => sum + shopeeItemCancelledQty(it), 0);
   const purchasedUnits = itemList.reduce((sum, it) => sum + shopeeItemPurchasedQty(it), 0);
@@ -153478,8 +153661,8 @@ function mapShopeeOrderLineItem(it, opts) {
     const cancelledQty = shopeeItemCancelledQty(it);
     const cancelRequestedQty = shopeeItemCancelRequestedQty(it);
     const activeQty = Math.max(0, purchasedQty - cancelledQty);
-    const rawStatus = String(opts?.orderStatus || "").toUpperCase();
-    const isFullOrderCancel = rawStatus === "CANCELLED" || rawStatus === "IN_CANCEL";
+    const rawStatus2 = String(opts?.orderStatus || "").toUpperCase();
+    const isFullOrderCancel = rawStatus2 === "CANCELLED" || rawStatus2 === "IN_CANCEL";
     if (activeQty <= 0 && cancelledQty > 0 && !isFullOrderCancel) return null;
     const originalPrice = Math.max(0, Number(it?.model_original_price) || 0);
     const discountedPrice = Math.max(
@@ -155727,13 +155910,13 @@ function normalizeShopeeOrderDetail(shopId, shopName, item) {
     return null;
   }
   try {
-    const rawStatus = String(item?.order_status || "READY_TO_SHIP").toUpperCase();
+    const rawStatus2 = String(item?.order_status || "READY_TO_SHIP").toUpperCase();
     const pkg = Array.isArray(item?.package_list) ? item.package_list[0] : void 0;
     const itemList = Array.isArray(item?.item_list) ? item.item_list : [];
-    const mappedItems = itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus })).filter(Boolean);
+    const mappedItems = itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus2 })).filter(Boolean);
     const pkgTracking = pickBestTrackingNumber(pkg?.tracking_number, pkg?.tracking_no, item?.tracking_no);
     const logisticsStatus = String(pkg?.logistics_status || "").toUpperCase();
-    const mappedStatus = mapShopeeStatusToLocal(rawStatus, {
+    const mappedStatus = mapShopeeStatusToLocal(rawStatus2, {
       hasTracking: Boolean(pkgTracking),
       logisticsStatus
     });
@@ -155747,7 +155930,7 @@ function normalizeShopeeOrderDetail(shopId, shopName, item) {
       withholdingCitTax: 0,
       withholding_cit_tax: 0,
       revenue: 0,
-      shopee_order_status: rawStatus,
+      shopee_order_status: rawStatus2,
       status: mappedStatus,
       date: item?.create_time ? new Date(Number(item.create_time) * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
       _orderPushCreatedAt: item?.create_time,
@@ -155756,7 +155939,7 @@ function normalizeShopeeOrderDetail(shopId, shopName, item) {
       last_shopee_update_at: item?.update_time ? new Date(Number(item.update_time) * 1e3).toISOString() : item?.create_time ? new Date(Number(item.create_time) * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
       packageNumber: pkg?.package_number || item?.package_number || void 0,
       package_number: pkg?.package_number || item?.package_number || void 0,
-      isPrepared: mappedStatus === "processed" || mappedStatus === "shipping" || rawStatus === "PROCESSED" || rawStatus === "SHIPPED" || rawStatus === "TO_CONFIRM_RECEIVE",
+      isPrepared: mappedStatus === "processed" || mappedStatus === "shipping" || rawStatus2 === "PROCESSED" || rawStatus2 === "SHIPPED" || rawStatus2 === "TO_CONFIRM_RECEIVE",
       isPrinted: false,
       is_pending_shopee_check: false
     };
@@ -155787,7 +155970,7 @@ function normalizeShopeeOrderDetail(shopId, shopName, item) {
     applyShopeeEstimatedFinance(order, item);
     applyShopeePackageListTracking(order, item);
     promoteRawStatusFromLogistics(order, logisticsStatus);
-    const finalRaw = String(order.shopee_order_status || rawStatus).toUpperCase();
+    const finalRaw = String(order.shopee_order_status || rawStatus2).toUpperCase();
     if (finalRaw === "CANCELLED" || finalRaw === "IN_CANCEL") {
       order.status = "cancelled";
       order.shopee_order_status = finalRaw;
@@ -156275,9 +156458,9 @@ async function backfillCancelledEmptyItems(opts) {
           errors += 1;
           continue;
         }
-        const rawStatus = String(detail?.order_status || "CANCELLED").toUpperCase();
+        const rawStatus2 = String(detail?.order_status || "CANCELLED").toUpperCase();
         const itemList = Array.isArray(detail?.item_list) ? detail.item_list : [];
-        const items = itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus })).filter(Boolean);
+        const items = itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus2 })).filter(Boolean);
         if (!items.length) {
           continue;
         }
@@ -158665,12 +158848,12 @@ async function tryRecoverAlreadyShippedShopeeOrder(shopId, accessToken, order, s
     const decide = () => {
       repairMisassignedTracking(order);
       const tn = String(order.trackingNumber || order.tracking_no || "").trim();
-      const rawStatus = String(order.shopee_order_status || "").toUpperCase();
-      const alreadyOnShopee = Boolean(tn && !isShopeeInternalTrackingCode2(tn)) || rawStatus === "PROCESSED" || rawStatus === "SHIPPED" || rawStatus === "TO_CONFIRM_RECEIVE" || rawStatus === "COMPLETED";
+      const rawStatus2 = String(order.shopee_order_status || "").toUpperCase();
+      const alreadyOnShopee = Boolean(tn && !isShopeeInternalTrackingCode2(tn)) || rawStatus2 === "PROCESSED" || rawStatus2 === "SHIPPED" || rawStatus2 === "TO_CONFIRM_RECEIVE" || rawStatus2 === "COMPLETED";
       if (alreadyOnShopee) {
-        return { ok: true, trackingNumber: tn || void 0, shopeeStatus: rawStatus || void 0 };
+        return { ok: true, trackingNumber: tn || void 0, shopeeStatus: rawStatus2 || void 0 };
       }
-      return { ok: false, trackingNumber: tn || void 0, shopeeStatus: rawStatus || void 0 };
+      return { ok: false, trackingNumber: tn || void 0, shopeeStatus: rawStatus2 || void 0 };
     };
     let verdict = decide();
     if (verdict.ok) {
@@ -158832,10 +159015,10 @@ function normalizeShopeeOrder(payload) {
   );
   const explicitStatus = extractShopeeWebhookRawStatus(payload);
   const hasExplicitStatus = Boolean(explicitStatus);
-  const rawStatus = hasExplicitStatus ? explicitStatus : webhookTracking ? "READY_TO_SHIP" : "UNPAID";
+  const rawStatus2 = hasExplicitStatus ? explicitStatus : webhookTracking ? "READY_TO_SHIP" : "UNPAID";
   const itemList = Array.isArray(data.item_list) ? data.item_list : [];
-  const mappedItems = itemList.length ? itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus })).filter(Boolean) : [];
-  const mappedStatus = rawStatus ? mapShopeeStatusToLocal(rawStatus, { hasTracking: Boolean(webhookTracking) }) : webhookTracking ? "unprocessed" : "pending_confirm";
+  const mappedItems = itemList.length ? itemList.map((it) => mapShopeeOrderLineItem(it, { orderStatus: rawStatus2 })).filter(Boolean) : [];
+  const mappedStatus = rawStatus2 ? mapShopeeStatusToLocal(rawStatus2, { hasTracking: Boolean(webhookTracking) }) : webhookTracking ? "unprocessed" : "pending_confirm";
   const watermarkUnix = Number(data.update_time || data.create_time || payload?.timestamp || 0);
   const lastShopeeUpdateAt = watermarkUnix ? new Date(watermarkUnix < 1e12 ? watermarkUnix * 1e3 : watermarkUnix).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
   const order = {
@@ -158848,11 +159031,11 @@ function normalizeShopeeOrder(payload) {
     withholdingCitTax: 0,
     withholding_cit_tax: 0,
     revenue: 0,
-    shopee_order_status: rawStatus,
+    shopee_order_status: rawStatus2,
     status: mappedStatus,
     date: data.create_time ? new Date(data.create_time * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
     _orderPushCreatedAt: data.create_time,
-    _orderPushAwaitCreation: !data.create_time && ["UNPAID", "PENDING", "READY_TO_SHIP", "RETRY_SHIP", "TO_SHIP"].includes(rawStatus),
+    _orderPushAwaitCreation: !data.create_time && ["UNPAID", "PENDING", "READY_TO_SHIP", "RETRY_SHIP", "TO_SHIP"].includes(rawStatus2),
     last_shopee_update_at: lastShopeeUpdateAt,
     packageNumber: data.package_number || void 0,
     isPrepared: mappedStatus === "processed" || mappedStatus === "shipping",

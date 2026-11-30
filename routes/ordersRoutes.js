@@ -58,6 +58,8 @@ import {
 import {
   getReturnAlerts,
   ackReturnAlertsApi,
+  getProcessedCancelAlerts,
+  ackProcessedCancelAlertsApi,
 } from "../controllers/returnAlertController.js";
 import { scanBulkUpdate } from "../controllers/scanBulkController.js";
 import { parseOrderAddress } from "../controllers/parseAddressController.js";
@@ -129,6 +131,8 @@ router.get("/scan-bg-status", h(getScanBgStatus));
 router.post("/scan-bg-ack", h(ackScanBg));
 router.get("/return-alerts", h(getReturnAlerts));
 router.post("/return-alerts-ack", h(ackReturnAlertsApi));
+router.get("/processed-cancel-alerts", h(getProcessedCancelAlerts));
+router.post("/processed-cancel-alerts-ack", h(ackProcessedCancelAlertsApi));
 router.post("/scan-bulk-update", h(scanBulkUpdate));
 router.post("/parse-address", h(parseOrderAddress));
 router.post("/confirm-return-received", h(confirmReturnReceived));

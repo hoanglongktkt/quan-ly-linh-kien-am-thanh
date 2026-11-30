@@ -26,6 +26,7 @@ import * as handover from "../modules/logistics/handover.ts";
 import * as oldScheduler from "../cron/index.js";
 import * as scheduler from "../modules/shopee-sync/scheduler.js";
 import { findOrderRecord, resolveOrdersFromRequest } from "../modules/orders/lookupService.js";
+import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCancelAlert.ts";
 
 // Mô phỏng trạng thái sàn cập nhật chậm sau xác nhận/in, không đụng dữ liệu thật.
 test("đơn đã xác nhận hoặc in chỉ thuộc tab đã xử lý khi sàn còn chờ lấy hàng", () => {
@@ -52,6 +53,46 @@ test("import cũ/mới cùng hàm và cùng trạng thái", () => {
     assert.deepEqual(Object.keys(oldModule), Object.keys(newModule));
     for (const key of Object.keys(oldModule)) assert.equal(oldModule[key], newModule[key]);
   }
+});
+
+test("cảnh báo đơn đã xử lý rồi bị hủy chỉ phát đúng điều kiện", () => {
+  const now = new Date('2026-11-30T05:00:00.000Z');
+  const sameDay = new Date('2026-11-30T04:00:00.000Z');
+  const previous = {
+    shopee_order_status: 'READY_TO_SHIP',
+    isPrinted: true,
+    lastPrintedAt: sameDay,
+  };
+  assert.equal(shouldCreateProcessedCancelAlert({
+    current: previous,
+    incoming: { shopee_order_status: 'CANCELLED' },
+    eventAt: now,
+    now,
+  }), true);
+  assert.equal(shouldCreateProcessedCancelAlert({
+    current: { ...previous, lastPrintedAt: new Date('2026-11-29T14:00:00.000Z') },
+    incoming: { shopee_order_status: 'CANCELLED' },
+    eventAt: now,
+    now,
+  }), false);
+  assert.equal(shouldCreateProcessedCancelAlert({
+    current: { shopee_order_status: 'READY_TO_SHIP' },
+    incoming: { shopee_order_status: 'CANCELLED' },
+    eventAt: now,
+    now,
+  }), false);
+  assert.equal(shouldCreateProcessedCancelAlert({
+    current: previous,
+    incoming: { shopee_order_status: 'IN_CANCEL' },
+    eventAt: now,
+    now,
+  }), false);
+  assert.equal(shouldCreateProcessedCancelAlert({
+    current: { ...previous, shopee_order_status: 'CANCELLED' },
+    incoming: { shopee_order_status: 'CANCELLED' },
+    eventAt: now,
+    now,
+  }), false);
 });
 
 test("lookup giữ fallback ID, chuẩn hóa mã và loại đơn trùng", () => {

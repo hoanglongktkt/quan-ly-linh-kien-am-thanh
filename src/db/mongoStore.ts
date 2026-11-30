@@ -17,6 +17,12 @@ import { applyPosStockEdit, planPosStockEdit, posQuantities } from "../../module
 import { markWebhookOrderPersisted, observeWebhookStage, webhookObservation, hasShortOrderDeadline } from "../../modules/operations/telemetry.js";
 import { assertSyncActive } from "../../modules/shopee-sync/syncYield.js";
 import { createSerialWriteQueue } from "../../modules/orders/serialWriteQueue.js";
+import {
+  PROCESSED_CANCEL_ALERT_AT,
+  PROCESSED_CANCEL_ALERT_PENDING,
+  buildProcessedCancelAlertPatch,
+  shouldCreateProcessedCancelAlert,
+} from "../../modules/orders/processedCancelAlert.ts";
 import { ORDER_OPERATIONAL_INDEXES, LISTING_OPERATIONAL_INDEXES,
   ensureMongoIndex, retentionSeconds } from "../../modules/operations/mongoIndexes.js";
 import fs from "fs";
@@ -133,6 +139,9 @@ type OrderDoc = {
   /** Cờ YCTH mới — FE poll toast, ACK sẽ tắt */
   return_alert_pending?: boolean;
   return_alert_at?: Date | null;
+  /** Cảnh báo đơn đã in/bàn giao nhưng bị hủy trong ngày. */
+  processed_cancel_alert_pending?: boolean;
+  processed_cancel_alert_at?: Date | string | null;
   /** Shopee package_number (OFG...) — cốt lõi in vận đơn / logistics */
   packageNumber?: string | null;
   /** Tên ĐVVC từ Shopee */
@@ -147,6 +156,8 @@ type OrderDoc = {
   isPrinted?: boolean;
   /** Thời điểm user in đơn thành công; null khi reset trạng thái in. */
   printedAt?: Date | string | null;
+  /** Mốc in thành công gần nhất, không xóa khi reset trạng thái in. */
+  lastPrintedAt?: Date | string | null;
   /** PDF đã lưu sẵn (BG) — khác isPrinted (user đã in ra giấy). */
   hasPdf?: boolean;
   /** URL PDF vận đơn nội bộ đã cache (ERP) */
@@ -301,6 +312,9 @@ const OrderSchema = new Schema<OrderDoc>(
     /** YCTH mới chưa toast trên UI */
     return_alert_pending: { type: Boolean, default: false, index: true },
     return_alert_at: { type: Date, default: null },
+    /** Cảnh báo đơn đã in/bàn giao nhưng hủy trong cùng ngày. */
+    processed_cancel_alert_pending: { type: Boolean, default: false },
+    processed_cancel_alert_at: { type: Date, default: null },
     /** Shopee package_number (OFG...) — bắt buộc cho create_shipping_document / logistics */
     packageNumber: { type: String, default: null, index: true },
     shipping_carrier: { type: String, default: null, index: true },
@@ -312,6 +326,8 @@ const OrderSchema = new Schema<OrderDoc>(
     isPrinted: { type: Boolean, default: false },
     /** Thời điểm user bấm In thành công — vĩnh viễn, sync Shopee KHÔNG ghi đè. */
     printedAt: { type: Date, default: null },
+    /** Mốc in thành công gần nhất, không xóa khi reset trạng thái "Chưa in". */
+    lastPrintedAt: { type: Date, default: null },
     /** PDF đã tải sẵn vào kho nội bộ — BG worker; KHÔNG đồng nghĩa đã in giấy */
     hasPdf: { type: Boolean, default: false },
     /** URL PDF vận đơn nội bộ (ERP cache) — BG worker ghi sau xác nhận */
@@ -2703,6 +2719,12 @@ const INTERNAL_FLAG_KEYS = new Set([
   "isPrinted",
   "printedAt",
   "printed_at",
+  "lastPrintedAt",
+  "last_printed_at",
+  "processed_cancel_alert_pending",
+  "processed_cancel_alert_at",
+  "data.processed_cancel_alert_pending",
+  "data.processed_cancel_alert_at",
   "hasPdf",
   "readyToPrint",
   "isPrepared",
@@ -4030,6 +4052,10 @@ export async function bulkUpsertOrdersToStore(orders: any[]): Promise<number> {
             "data.isWarehouseReturnReceived": 1,
             return_alert_pending: 1,
             "data.return_alert_pending": 1,
+            processed_cancel_alert_pending: 1,
+            processed_cancel_alert_at: 1,
+            "data.processed_cancel_alert_pending": 1,
+            "data.processed_cancel_alert_at": 1,
             return_sn: 1,
             "data.return_sn": 1,
             tracking_no: 1,
@@ -4042,6 +4068,14 @@ export async function bulkUpsertOrdersToStore(orders: any[]): Promise<number> {
             "data.isPrepared": 1,
             isPrinted: 1,
             "data.isPrinted": 1,
+            printedAt: 1,
+            lastPrintedAt: 1,
+            "data.printedAt": 1,
+            "data.lastPrintedAt": 1,
+            "data.last_printed_at": 1,
+            handedOverAt: 1,
+            "data.handedOverAt": 1,
+            "data.handed_over_at": 1,
             is_handed_over: 1,
             "data.is_handed_over": 1,
             shopee_order_status: 1,
@@ -4141,6 +4175,20 @@ export async function bulkUpsertOrdersToStore(orders: any[]): Promise<number> {
             | Record<string, unknown>
             | undefined;
           if (!$set) continue;
+          const incomingRawForAlert = String(
+            $set.shopee_order_status || $set["data.shopee_order_status"] || "",
+          ).toUpperCase();
+          if (
+            current &&
+            shouldCreateProcessedCancelAlert({
+              current,
+              incoming: $set,
+              incomingRaw: incomingRawForAlert,
+              eventAt: item.updateAt,
+            })
+          ) {
+            Object.assign($set, buildProcessedCancelAlertPatch(item.updateAt || new Date()));
+          }
           stripWarehouseProtectedKeysFromSet($set);
           // Mọi nguồn (webhook mỏng, sync, confirm) — cấm $set mảng sản phẩm rỗng.
           scrubEmptyProductListsFromSet($set);
@@ -4805,8 +4853,11 @@ export async function markOrdersPrintedInStore(
   // User in thành công → chắc chắn đã có PDF; reset "Chưa in" vẫn giữ hasPdf nếu còn file.
   if (printed) {
     $set.printedAt = now;
+    $set.lastPrintedAt = now;
     $set["data.printedAt"] = now;
     $set["data.printed_at"] = now;
+    $set["data.lastPrintedAt"] = now;
+    $set["data.last_printed_at"] = now;
     $set.hasPdf = true;
     $set["data.hasPdf"] = true;
     $set["data.readyToPrint"] = true;
@@ -4818,7 +4869,7 @@ export async function markOrdersPrintedInStore(
     }
     if (pdfFilename) $set["data.pdfFilename"] = pdfFilename;
   } else {
-    // Reset "Chưa in" → xóa timestamp in
+    // Reset "Chưa in" → chỉ xóa mốc hiện tại, giữ lịch sử in gần nhất.
     $set.printedAt = null;
     $set["data.printedAt"] = null;
     $set["data.printed_at"] = null;
@@ -5175,6 +5226,73 @@ export async function finishOrderStockRestoreInStore(
     runValidators: false,
   }).lean();
   return Boolean(result);
+}
+
+/** Cảnh báo đơn đã xử lý nhưng bị hủy — chỉ đọc bản ghi đang pending, có giới hạn. */
+export async function listPendingProcessedCancelAlertsFromStore(): Promise<
+  Array<{
+    id: string;
+    orderSn: string;
+    shopId: string;
+    createdAt: string;
+    basis: string;
+    rawStatus: string;
+  }>
+> {
+  if (!isMongoReady()) return [];
+  requireMongo();
+  try {
+    const docs = await OrderModel.find({ processed_cancel_alert_pending: true })
+      .select({
+        orderSn: 1,
+        shopId: 1,
+        processed_cancel_alert_at: 1,
+        shopee_order_status: 1,
+        isPrinted: 1,
+        is_handed_over: 1,
+      })
+      .sort({ processed_cancel_alert_at: -1 })
+      .limit(30)
+      .lean();
+    return (docs || []).map((doc: any) => {
+      const orderSn = String(doc?.orderSn || '').trim();
+      const basis = doc?.isPrinted && doc?.is_handed_over
+        ? 'printed_and_handed_over'
+        : doc?.is_handed_over ? 'handed_over' : 'printed';
+      const at = doc?.processed_cancel_alert_at;
+      return {
+        id: `pca-${orderSn}`,
+        orderSn,
+        shopId: String(doc?.shopId || '').trim(),
+        createdAt: at ? new Date(at).toISOString() : new Date().toISOString(),
+        basis,
+        rawStatus: String(doc?.shopee_order_status || 'CANCELLED'),
+      };
+    }).filter((item) => item.orderSn);
+  } catch (err: any) {
+    console.warn('[ProcessedCancelAlert] list failed:', err?.message || err);
+    return [];
+  }
+}
+
+/** ACK cảnh báo hủy sau xử lý theo mã đơn, giữ nguyên lịch sử và trạng thái đơn. */
+export async function ackProcessedCancelAlertsInStore(orderSns: string[]): Promise<number> {
+  if (!isMongoReady()) return 0;
+  requireMongo();
+  const sns = [...new Set((Array.isArray(orderSns) ? orderSns : [])
+    .map((value) => String(value || '').replace(/^pca-/i, '').replace(/^shopee-/i, '').trim())
+    .filter(Boolean))];
+  if (!sns.length) return 0;
+  try {
+    const result = await OrderModel.updateMany(
+      { orderSn: { $in: sns }, processed_cancel_alert_pending: true },
+      { $set: { processed_cancel_alert_pending: false, 'data.processed_cancel_alert_pending': false } },
+    );
+    return Number(result?.modifiedCount || 0);
+  } catch (err: any) {
+    console.warn('[ProcessedCancelAlert] ack failed:', err?.message || err);
+    return 0;
+  }
 }
 
 /** YCTH mới chưa ACK — phục vụ poll toast khi RAM queue trống (restart). */

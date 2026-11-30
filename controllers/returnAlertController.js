@@ -10,6 +10,8 @@ import {
   isMongoReady,
   listPendingReturnAlertsFromStore,
   ackReturnAlertsInStore,
+  listPendingProcessedCancelAlertsFromStore,
+  ackProcessedCancelAlertsInStore,
 } from "../src/db/mongoStore.ts";
 
 /** GET /api/orders/return-alerts */
@@ -43,6 +45,35 @@ export async function getReturnAlerts(_req, res) {
 }
 
 /** POST /api/orders/return-alerts-ack */
+/** GET /api/orders/processed-cancel-alerts */
+export async function getProcessedCancelAlerts(_req, res) {
+  try {
+    const alerts = await listPendingProcessedCancelAlertsFromStore();
+    return res.json({
+      success: true,
+      count: alerts.length,
+      unnotified: alerts,
+      message: alerts.length > 0
+        ? 'Có đơn đã in hoặc bàn giao ĐVVC nhưng bị hủy trong ngày!'
+        : undefined,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error?.message || 'processed_cancel_alerts_failed', count: 0, unnotified: [] });
+  }
+}
+
+/** POST /api/orders/processed-cancel-alerts-ack */
+export async function ackProcessedCancelAlertsApi(req, res) {
+  try {
+    const raw = Array.isArray(req.body?.orderSns) ? req.body.orderSns : req.body?.ids;
+    const orderSns = Array.isArray(raw) ? raw : [];
+    const acked = await ackProcessedCancelAlertsInStore(orderSns);
+    return res.json({ success: true, acked, mongoAcked: acked });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error?.message || 'processed_cancel_alerts_ack_failed' });
+  }
+}
+
 export async function ackReturnAlertsApi(req, res) {
   try {
     const ids = Array.isArray(req.body?.ids)

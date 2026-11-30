@@ -79,6 +79,11 @@ import {
   buildScanBgPendingKeySet,
   formatScanBgToast,
 } from '../utils/scanBgQueue';
+import {
+  ackProcessedCancelAlerts,
+  fetchProcessedCancelAlerts,
+  type ProcessedCancelAlertItem,
+} from '../utils/returnAlerts';
 import { 
   Search, 
   ShoppingBag, 
@@ -2610,6 +2615,8 @@ export default function OrderManager({
   /** Hàng đợi dò ngầm đã chuyển lên Backend — FE chỉ enqueue + poll badge. */
   const [scanBgPendingKeys, setScanBgPendingKeys] = useState<Set<string>>(() => new Set());
   const [scanBgPendingCount, setScanBgPendingCount] = useState(0);
+  const [processedCancelAlerts, setProcessedCancelAlerts] = useState<ProcessedCancelAlertItem[]>([]);
+  const processedCancelAlertKeysRef = React.useRef<Set<string>>(new Set());
   const prevFocusScannerRef = React.useRef(focusScanner);
   const isHandingOverRef = React.useRef(false);
   const daXuatKhoListRef = React.useRef(daXuatKhoList);
@@ -3801,6 +3808,73 @@ export default function OrderManager({
       abortCtrl?.abort();
     };
   }, [focusScanner]);
+
+  /** Poll cảnh báo đơn đã in/bàn giao nhưng bị hủy — chỉ chạy trong màn Đơn hàng. */
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | null = null;
+    let abortCtrl: AbortController | null = null;
+    let inFlight = false;
+    let pausedForHidden = false;
+    const schedule = (delayMs = 30_000) => {
+      if (!cancelled) timer = window.setTimeout(() => void poll(), delayMs);
+    };
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      if (document.visibilityState === 'hidden') {
+        pausedForHidden = true;
+        return;
+      }
+      inFlight = true;
+      abortCtrl = new AbortController();
+      try {
+        const response = await fetchProcessedCancelAlerts(abortCtrl.signal);
+        if (cancelled || !response) return;
+        const fresh = response.unnotified || [];
+        const unseen = fresh.filter((item) => {
+          const key = String(item.id || item.orderSn || '').trim();
+          if (!key || processedCancelAlertKeysRef.current.has(key)) return false;
+          processedCancelAlertKeysRef.current.add(key);
+          return true;
+        });
+        if (unseen.length > 0) {
+          setProcessedCancelAlerts((previous) => {
+            const byId = new Map(previous.map((item) => [item.id || item.orderSn, item]));
+            for (const item of unseen) byId.set(item.id || item.orderSn, item);
+            return [...byId.values()].slice(0, 30);
+          });
+        }
+        schedule(fresh.length > 0 ? 15_000 : 60_000);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && pausedForHidden) {
+        pausedForHidden = false;
+        if (timer != null) window.clearTimeout(timer);
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    void poll();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      if (timer != null) window.clearTimeout(timer);
+      abortCtrl?.abort();
+    };
+  }, []);
+
+  const dismissProcessedCancelAlerts = React.useCallback(async () => {
+    const orderSns = processedCancelAlerts.map((item) => item.orderSn).filter(Boolean);
+    if (!orderSns.length) return;
+    const ok = await ackProcessedCancelAlerts(orderSns);
+    if (ok) {
+      setProcessedCancelAlerts([]);
+      processedCancelAlertKeysRef.current.clear();
+    }
+  }, [processedCancelAlerts]);
 
   const verifySingleOrder = React.useCallback(
     async (rawQuery: string) => {
@@ -9507,6 +9581,53 @@ export default function OrderManager({
           </span>
         </div>
       </div>
+      {processedCancelAlerts.length > 0 && (
+        <div
+          className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-sm"
+          role="alert"
+          aria-live="assertive"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold">
+              Có {processedCancelAlerts.length} đơn đã in/bàn giao ĐVVC nhưng bị hủy trong ngày.
+            </p>
+            <p className="mt-1 text-xs font-medium text-red-800">
+              Vui lòng giữ lại kiện hàng và không bàn giao cho đơn vị vận chuyển.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {processedCancelAlerts.slice(0, 8).map((item) => (
+                <span key={item.id || item.orderSn} className="rounded-md bg-white px-2 py-0.5 text-xs font-bold text-red-800 ring-1 ring-red-200">
+                  #{item.orderSn}
+                </span>
+              ))}
+              {processedCancelAlerts.length > 8 && <span className="text-xs font-semibold">+{processedCancelAlerts.length - 8} đơn</span>}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  selectOrdersSubTab('cancel_returns', 'cancelled');
+                  void dismissProcessedCancelAlerts();
+                }}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700"
+              >
+                Kiểm tra ngay
+              </button>
+              <button
+                type="button"
+                onClick={() => void dismissProcessedCancelAlerts()}
+                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-100"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+          <button type="button" onClick={() => void dismissProcessedCancelAlerts()} className="shrink-0 text-red-500 hover:text-red-700" aria-label="Đóng cảnh báo">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {lastSyncSummary && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800">
           {lastSyncSummary}
@@ -10040,7 +10161,7 @@ export default function OrderManager({
       {/* 4. FILTER BOX — search + ĐVVC (ẩn trên màn sản phẩm trong đơn) */}
       {activeSubTab !== 'order_products' && (
       <div className="om-orders-filters-panel om-orders-carrier-bar bg-white p-5 max-md:p-4 rounded-3xl border border-gray-100 shadow-xs">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+        <div className="om-orders-carrier-filters-row flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="relative w-full min-w-0 xl:order-2 xl:w-[250px] xl:shrink-0 2xl:w-[280px]">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-600 w-4 h-4" />
             <input

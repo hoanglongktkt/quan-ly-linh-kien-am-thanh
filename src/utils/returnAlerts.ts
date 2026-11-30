@@ -16,6 +16,22 @@ export type ReturnAlertsResponse = {
   message?: string;
 };
 
+export type ProcessedCancelAlertItem = {
+  id: string;
+  orderSn: string;
+  shopId?: string;
+  createdAt?: string;
+  basis?: 'printed' | 'handed_over' | 'printed_and_handed_over' | string;
+  rawStatus?: string;
+};
+
+export type ProcessedCancelAlertsResponse = {
+  success: boolean;
+  count: number;
+  unnotified: ProcessedCancelAlertItem[];
+  message?: string;
+};
+
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem('admin_token');
   return {
@@ -41,6 +57,40 @@ export async function fetchReturnAlerts(signal?: AbortSignal): Promise<ReturnAle
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return null;
     return null;
+  }
+}
+
+export async function fetchProcessedCancelAlerts(signal?: AbortSignal): Promise<ProcessedCancelAlertsResponse | null> {
+  try {
+    const res = await fetch('/api/orders/processed-cancel-alerts', {
+      headers: authHeaders(),
+      signal,
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => ({}))) as ProcessedCancelAlertsResponse;
+    if (!res.ok || data?.success === false) return null;
+    return {
+      success: true,
+      count: Number(data.count) || (Array.isArray(data.unnotified) ? data.unnotified.length : 0),
+      unnotified: Array.isArray(data.unnotified) ? data.unnotified : [],
+      message: data.message ? String(data.message) : undefined,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return null;
+    return null;
+  }
+}
+
+export async function ackProcessedCancelAlerts(orderSns?: string[]): Promise<boolean> {
+  try {
+    const res = await fetch('/api/orders/processed-cancel-alerts-ack', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ orderSns: orderSns || [] }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
