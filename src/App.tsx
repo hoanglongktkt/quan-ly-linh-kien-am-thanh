@@ -3580,10 +3580,11 @@ export default function App() {
         </button>
 
         <button
-          onClick={() => navigateTab('orders')}
+          onClick={() => navigateTab('orders', { ordersSubTab: 'unprocessed' })}
           type="button"
+          aria-label="Đơn chưa xử lý"
           className={`flex flex-1 min-w-0 flex-col items-center justify-center gap-0.5 min-h-12 px-0.5 py-2 app-touch-target cursor-pointer transition-all ${
-            activeTab === 'orders' && !focusScanner
+            activeTab === 'orders' && ordersSubTabHint === 'unprocessed' && !focusScanner
               ? 'text-blue-500 font-extrabold'
               : 'text-slate-400 hover:text-white font-medium'
           }`}
