@@ -301,7 +301,7 @@ const ImportProductSearchSelect = forwardRef<ImportProductSearchSelectHandle, Im
                           } ${isChecked ? 'bg-indigo-50/40' : ''}`}
                         >
                           <label
-                            className="shrink-0 flex items-center justify-center p-0.5 cursor-pointer"
+                            className="shrink-0 flex min-h-10 min-w-10 items-center justify-center p-2 -m-1 cursor-pointer"
                             onClick={(e) => e.stopPropagation()}
                             onMouseDown={(e) => e.stopPropagation()}
                           >
@@ -313,7 +313,7 @@ const ImportProductSearchSelect = forwardRef<ImportProductSearchSelectHandle, Im
                                 toggleChecked(p);
                               }}
                               onClick={(e) => e.stopPropagation()}
-                              className="pos-compact-checkbox h-2 w-2 !h-2 !w-2 !min-h-2 !min-w-2 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600"
+                              className="pos-compact-checkbox h-5 w-5 !h-5 !w-5 !min-h-5 !min-w-5 rounded border-gray-300 text-indigo-600 focus:ring-2 focus:ring-indigo-500 cursor-pointer accent-indigo-600"
                               aria-label={`Chọn ${p.sku || p.title}`}
                             />
                           </label>
