@@ -8515,7 +8515,7 @@ export type OrdersPageQuery = {
   printStatus?: string;
   /** Bỏ countDocuments phụ (badge) — bắt buộc khi load priority tabs trên cPanel. */
   skipCounts?: boolean;
-  /** Sub-tab Hủy/Hoàn: refund_return | cancelled | failed_delivery */
+  /** Sub-tab Hủy/Hoàn: refund_return | cancelled | failed_delivery | returning */
   kind?: string;
   /** Lọc theo thời gian tạo đơn (ISO / YYYY-MM-DD). */
   startDate?: string;
@@ -9002,6 +9002,7 @@ export type CancelReturnCounters = {
   returned: number;
   cancelled: number;
   rts: number;
+  returning: number;
 };
 
 export const EMPTY_CANCEL_RETURN_COUNTERS: CancelReturnCounters = {
@@ -9009,6 +9010,7 @@ export const EMPTY_CANCEL_RETURN_COUNTERS: CancelReturnCounters = {
   returned: 0,
   cancelled: 0,
   rts: 0,
+  returning: 0,
 };
 
 function cancelReturnRtsInner(): Record<string, unknown> {
@@ -9041,7 +9043,36 @@ function cancelReturnCancelledStatusInner(): Record<string, unknown> {
   };
 }
 
-/** Filter sub-tab Hủy/Hoàn: returned | cancelled | rts. Rỗng = cả nhóm. */
+function cancelReturnWarehouseReceivedInner(): Record<string, unknown> {
+  return {
+    $or: [
+      { local_status: "RETURN_RECEIVED" },
+      { "data.local_status": "RETURN_RECEIVED" },
+      { "data.localStatus": "RETURN_RECEIVED" },
+      { "data.internal_status": "RETURN_RECEIVED" },
+      { "data.scanFlag": "RETURN_RECEIVED" },
+    ],
+  };
+}
+
+function cancelReturnReturningInner(): Record<string, unknown> {
+  return {
+    $and: [
+      { shopee_cancel_return_kind: { $ne: "cancelled" } },
+      {
+        $or: [
+          cancelReturnReturnedInner(),
+          cancelReturnRtsInner(),
+          { shopee_order_status: "TO_RETURN" },
+          { status: "return_pending" },
+        ],
+      },
+      { $nor: [cancelReturnWarehouseReceivedInner()] },
+    ],
+  };
+}
+
+/** Filter sub-tab Hủy/Hoàn: returned | cancelled | rts | returning. Rỗng = cả nhóm. */
 export function orderCancelReturnKindFilter(kind?: string | null): Record<string, unknown> {
   const base = orderTabFilter("cancel_returns");
   const k = String(kind || "").trim().toLowerCase();
@@ -9053,6 +9084,9 @@ export function orderCancelReturnKindFilter(kind?: string | null): Record<string
   }
   if (k === "failed_delivery" || k === "rts") {
     return { $and: [base, rts] };
+  }
+  if (k === "returning" || k === "in_return" || k === "dang_hoan_ve" || k === "dang-hoan-ve") {
+    return { $and: [base, cancelReturnReturningInner()] };
   }
   if (k === "cancelled" || k === "cancel") {
     return {
@@ -9066,6 +9100,7 @@ export function parseCancelReturnKindParam(raw?: string | null): string {
   const k = String(raw || "").trim().toLowerCase();
   if (k === "refund_return" || k === "returned" || k === "return") return "refund_return";
   if (k === "failed_delivery" || k === "rts") return "failed_delivery";
+  if (k === "returning" || k === "in_return" || k === "dang_hoan_ve" || k === "dang-hoan-ve") return "returning";
   if (k === "cancelled" || k === "cancel") return "cancelled";
   return "";
 }
@@ -9448,6 +9483,7 @@ function peekCachedTabTotal(
     if (kind === "refund_return") return Number(c.cancel_returns_returned) || 0;
     if (kind === "cancelled") return Number(c.cancel_returns_cancelled) || 0;
     if (kind === "failed_delivery") return Number(c.cancel_returns_rts) || 0;
+    if (kind === "returning") return Number(c.cancel_returns_returning) || 0;
     return Number(c.cancel_returns) || 0;
   }
   return Number(c[t]) || 0;
@@ -9466,6 +9502,7 @@ export async function countCancelReturnCountersFromStore(opts?: {
     returned: Number(counts.cancel_returns_returned) || 0,
     cancelled: Number(counts.cancel_returns_cancelled) || 0,
     rts: Number(counts.cancel_returns_rts) || 0,
+    returning: Number(counts.cancel_returns_returning) || 0,
   };
 }
 
@@ -10284,6 +10321,8 @@ export async function countOrdersByTabsFromStore(opts?: {
     return_requests: 0,
     cancel_returns: 0,
     received_cancel_returns: 0,
+    cancel_returns_returning: 0,
+    returning: 0,
     web_orders: 0,
     external_orders: 0,
   };
@@ -10366,7 +10405,7 @@ export async function countOrdersByTabsFromStore(opts?: {
     const [aggRows, opCounts, extN, dhhN, cancelCounts] = await Promise.all([
       aggTask, opTask, extTask,
       DonHoanHuyModel.countDocuments(buildDonHoanHuyPageFilter(opts)).maxTimeMS(3000),
-      Promise.all(['', 'refund_return', 'cancelled', 'failed_delivery'].map((kind) =>
+      Promise.all(['', 'refund_return', 'cancelled', 'failed_delivery', 'returning'].map((kind) =>
         OrderModel.countDocuments(mergeOrdersListFilters(match, orderCancelReturnKindFilter(kind))).maxTimeMS(4000))),
     ]);
     const row = (aggRows?.[0] || {}) as Record<string, unknown>;
@@ -10385,6 +10424,8 @@ export async function countOrdersByTabsFromStore(opts?: {
     counts.cancel_returns_returned = Number(cancelCounts[1]) || 0;
     counts.cancel_returns_cancelled = Number(cancelCounts[2]) || 0;
     counts.cancel_returns_rts = Number(cancelCounts[3]) || 0;
+    counts.cancel_returns_returning = Number(cancelCounts[4]) || 0;
+    counts.returning = counts.cancel_returns_returning;
     counts.refund_return = counts.cancel_returns_returned;
     counts.cancelled = counts.cancel_returns_cancelled;
     counts.failed_delivery = counts.cancel_returns_rts;
@@ -10636,8 +10677,29 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       );
     }
     let carrierFilter: Record<string, unknown> | null = null;
-    if (!search && opts?.carrier && opts.carrier !== "all") {
-      carrierFilter = { shipping_carrier: String(opts.carrier) };
+    if (!search && isCancelReturnsTab && opts?.carrier && opts.carrier !== "all") {
+      const carrierKey = String(opts.carrier).trim().toLowerCase();
+      const carrierFields = [
+        "shipping_carrier",
+        "checkout_shipping_carrier",
+        "logistics_channel_name",
+        "data.shipping_carrier",
+        "data.checkout_shipping_carrier",
+        "data.logistics_channel_name",
+        "tracking_no",
+        "trackingNumber",
+        "data.tracking_no",
+        "data.trackingNumber",
+      ];
+      const text = (pattern: RegExp) => ({ $or: carrierFields.map((field) => ({ [field]: { $regex: pattern } })) });
+      const instant = text(/instant|hoa toc|grab|ahamove|bedelivery|green\s*sm/i);
+      const ghn = text(/giao\s*hang\s*nhanh|giaohangnhanh|ghn|^gya/i);
+      const spx = text(/spx|shopee\s*x?press|standard\s*express|^spx/i);
+      if (carrierKey === "instant") carrierFilter = instant;
+      else if (carrierKey === "ghn") carrierFilter = { $and: [ghn, { $nor: [instant] }] };
+      else if (carrierKey === "spx") carrierFilter = { $and: [spx, { $nor: [instant, ghn] }] };
+      else if (carrierKey === "other") carrierFilter = { $nor: [instant, ghn, spx] };
+      else carrierFilter = { shipping_carrier: carrierKey };
     }
     const printStatus = String(opts?.printStatus || "").trim().toLowerCase();
     let printFilter: Record<string, unknown> | null = null;
@@ -10730,8 +10792,9 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       requestedTab,
       kind,
     );
-    const total =
-      cachedTotal > 0
+    const total = carrierFilter
+      ? Number(await OrderModel.countDocuments(listFilter).maxTimeMS(4000)) || 0
+      : cachedTotal > 0
         ? cachedTotal
         : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
     console.log(
@@ -10755,6 +10818,7 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       counters.returned = Number(tabCounts.cancel_returns_returned) || 0;
       counters.cancelled = Number(tabCounts.cancel_returns_cancelled) || 0;
       counters.rts = Number(tabCounts.cancel_returns_rts) || 0;
+      counters.returning = Number(tabCounts.cancel_returns_returning ?? tabCounts.returning) || 0;
     }
 
     const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / pageSize) || 1);

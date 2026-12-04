@@ -526,6 +526,7 @@ export async function refreshOrders(req, res) {
       groupPicking ? "pick" : "",
       req.query.startDate || req.query.start_date || "",
       req.query.endDate || req.query.end_date || "",
+      String(req.query.carrier || "").trim().toLowerCase(),
       tab === "external_orders" || searchQ ? externalOrderVersion : "",
     ].join("|");
     console.log(
@@ -541,7 +542,7 @@ export async function refreshOrders(req, res) {
       let mergedOrders = [];
       let total = 0;
       let hasMore = false;
-      let counters = { total: 0, returned: 0, cancelled: 0, rts: 0 };
+      let counters = { total: 0, returned: 0, cancelled: 0, rts: 0, returning: 0 };
 
       // Client đã ngắt kết nối → dừng sớm, nhả CPU (không chạy Mongo nặng).
       if (req.aborted || req.destroyed) {
@@ -756,6 +757,7 @@ function orderCounterPayload(counts) {
       returned: Number(safe.cancel_returns_returned ?? safe.refund_return) || 0,
       cancelled: Number(safe.cancel_returns_cancelled ?? safe.cancelled) || 0,
       rts: Number(safe.cancel_returns_rts ?? safe.failed_delivery) || 0,
+      returning: Number(safe.cancel_returns_returning ?? safe.returning) || 0,
     },
   };
 }

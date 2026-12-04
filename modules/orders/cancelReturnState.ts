@@ -9,6 +9,7 @@
  */
 
 export type ShopeeCancelReturnKind = 'refund_return' | 'cancelled' | 'failed_delivery';
+export type CancelReturnFilterKind = ShopeeCancelReturnKind | 'returning';
 
 /** logistics_status outbound — giao thất bại / mất hàng / COD bị từ chối. */
 export const SHOPEE_RTS_LOGISTICS_STATUSES = [
@@ -254,6 +255,29 @@ export function shouldShowWarehouseReturnActions(order: ShopeeCancelReturnInput)
     return true;
   }
   return false;
+}
+
+/** Cờ nội bộ kho — không dùng trạng thái Shopee để xác định đã nhận kiện hoàn. */
+export function isWarehouseReturnReceivedInput(order: ShopeeCancelReturnInput): boolean {
+  const value = order as ShopeeCancelReturnInput & Record<string, unknown>;
+  const nested = value.internal_flags as { isReturnReceived?: boolean } | undefined;
+  const local = String(
+    value.scanFlag || value.local_status || value.localStatus || value.internal_status || '',
+  ).toUpperCase();
+  return (
+    local === 'RETURN_RECEIVED' ||
+    value.isReturnReceived === true ||
+    nested?.isReturnReceived === true
+  );
+}
+
+/** Bộ lọc hiển thị: đơn hoàn/RTS chưa được kho xác nhận nhận về. */
+export function isReturningCancelOrder(order: ShopeeCancelReturnInput): boolean {
+  return (
+    classifyShopeeCancelReturnKind(order) !== 'cancelled' &&
+    shouldShowWarehouseReturnActions(order) &&
+    !isWarehouseReturnReceivedInput(order)
+  );
 }
 
 /** Đơn đã hủy mà không có mã VĐ — không được hiện "Đang chờ Shopee cấp mã". */

@@ -271,7 +271,7 @@ function resolveOrdersFetchKindFromUrl(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const raw = params.get('cancelTab') || readSessionTab('omni_cancel_tab') || '';
-    if (raw === 'refund_return' || raw === 'cancelled' || raw === 'failed_delivery') return raw;
+    if (raw === 'refund_return' || raw === 'cancelled' || raw === 'failed_delivery' || raw === 'returning') return raw;
   } catch {
     /* ignore */
   }
@@ -469,7 +469,7 @@ type OrdersRefreshPayload = {
   limit?: number;
   has_more?: boolean;
   hasMore?: boolean;
-  counters?: { total?: number; returned?: number; cancelled?: number; rts?: number };
+  counters?: { total?: number; returned?: number; cancelled?: number; rts?: number; returning?: number };
   /** Backend gợi ý nên đợi bao lâu trước khi retry (cold-start Mongo) — có thể không có field này. */
   retryAfterMs?: number;
 };
@@ -489,10 +489,10 @@ function refreshRetryDelayMs(retriesLeft: number, serverHintMs?: number): number
   return Math.max(backoff, hint);
 }
 
-type OrderCounters = { total: number; returned: number; cancelled: number; rts: number };
+type OrderCounters = { total: number; returned: number; cancelled: number; rts: number; returning: number };
 
 function emptyOrderCounters(): OrderCounters {
-  return { total: 0, returned: 0, cancelled: 0, rts: 0 };
+  return { total: 0, returned: 0, cancelled: 0, rts: 0, returning: 0 };
 }
 
 function sumOrderCounters(list: Array<OrderCounters | undefined | null>): OrderCounters {
@@ -502,6 +502,7 @@ function sumOrderCounters(list: Array<OrderCounters | undefined | null>): OrderC
     out.returned += Number(c?.returned) || 0;
     out.cancelled += Number(c?.cancelled) || 0;
     out.rts += Number(c?.rts) || 0;
+    out.returning += Number(c?.returning) || 0;
   }
   return out;
 }
@@ -627,7 +628,8 @@ function sameOrdersMeta(
     prev.counters.total === next.counters.total &&
     prev.counters.returned === next.counters.returned &&
     prev.counters.cancelled === next.counters.cancelled &&
-    prev.counters.rts === next.counters.rts
+    prev.counters.rts === next.counters.rts &&
+    prev.counters.returning === next.counters.returning
   );
 }
 
@@ -659,7 +661,7 @@ export default function App() {
     total: 0,
     totalPages: 1,
     hasMore: false,
-    counters: { total: 0, returned: 0, cancelled: 0, rts: 0 },
+    counters: { total: 0, returned: 0, cancelled: 0, rts: 0, returning: 0 },
   };
   const [ordersMeta, setOrdersMeta] = useState(EMPTY_ORDERS_META);
   /** Tab/kind đã apply gần nhất — OrderManager dùng để ẩn Filter/Pagination khi data lệch tab. */
@@ -727,7 +729,7 @@ export default function App() {
       total: number;
       totalPages: number;
       hasMore: boolean;
-      counters: { total: number; returned: number; cancelled: number; rts: number };
+      counters: { total: number; returned: number; cancelled: number; rts: number; returning: number };
     };
     at: number;
   };
@@ -1128,6 +1130,7 @@ export default function App() {
     signal?: AbortSignal;
     shopId?: string;
     shopIds?: string[];
+    carrier?: string;
   }) => {
     const token = localStorage.getItem('admin_token');
     if (!token) {
@@ -1152,13 +1155,14 @@ export default function App() {
     const kind = String(opts?.kind || '').trim().toLowerCase();
     const startDate = String(opts?.startDate || '').trim();
     const endDate = String(opts?.endDate || '').trim();
+    const carrier = String(opts?.carrier || '').trim().toLowerCase();
     const shopIds = normalizeShopIdsParam(opts?.shopIds, opts?.shopId);
     const shopKey = shopIds.join(',') || 'all';
     const force = Boolean(opts?.force);
     const groupPicking = Boolean(opts?.groupPicking) && !q;
     const pickKey = groupPicking ? '|pick:1' : '';
-    const flightKey = `page:${page}|limit:${limit}|print:${printStatus || 'all'}|tab:${tab || 'all'}|q:${q || ''}|kind:${kind || 'all'}|shops:${shopKey}|from:${startDate || ''}|to:${endDate || ''}${pickKey}`;
-    const tabCacheKey = `tab:${tab || 'all'}|kind:${kind || 'all'}|q:${q || ''}|shops:${shopKey}|from:${startDate || ''}|to:${endDate || ''}|page:${page}|limit:${limit}${pickKey}`;
+    const flightKey = `page:${page}|limit:${limit}|print:${printStatus || 'all'}|tab:${tab || 'all'}|q:${q || ''}|kind:${kind || 'all'}|carrier:${carrier || 'all'}|shops:${shopKey}|from:${startDate || ''}|to:${endDate || ''}${pickKey}`;
+    const tabCacheKey = `tab:${tab || 'all'}|kind:${kind || 'all'}|carrier:${carrier || 'all'}|q:${q || ''}|shops:${shopKey}|from:${startDate || ''}|to:${endDate || ''}|page:${page}|limit:${limit}${pickKey}`;
 
     /** SWR sớm: đổi sub-tab hiện cache ngay (kể cả khi fetch đang xếp hàng) — không spinner trắng. */
     let usedTabCache = false;
@@ -1297,6 +1301,7 @@ export default function App() {
           kind,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
+          carrier: carrier || undefined,
           shopIds: shopIds.length ? shopIds : undefined,
           groupPicking,
           retriesLeft: retriesLeft - 1,
@@ -1322,6 +1327,7 @@ export default function App() {
         }
         if (startDate) params.set('startDate', startDate);
         if (endDate) params.set('endDate', endDate);
+        if (carrier && !q) params.set('carrier', carrier);
         if (groupPicking) params.set('group_picking', '1');
         const path = `/api/orders/refresh?${params.toString()}`;
         console.log(
@@ -1410,6 +1416,7 @@ export default function App() {
           returned: Number(p.counters?.returned) || 0,
           cancelled: Number(p.counters?.cancelled) || 0,
           rts: Number(p.counters?.rts) || 0,
+          returning: Number(p.counters?.returning) || 0,
         })),
       );
       console.log(
@@ -1449,6 +1456,7 @@ export default function App() {
           returned: counters.returned,
           cancelled: counters.cancelled,
           rts: counters.rts,
+          returning: counters.returning,
         },
       };
       setOrdersMeta((prev) => (sameOrdersMeta(prev, nextMeta) ? prev : nextMeta));

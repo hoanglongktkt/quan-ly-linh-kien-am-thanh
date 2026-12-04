@@ -1,10 +1,17 @@
-export type OrderDatePreset = '7d' | 'this_month' | '30d' | 'custom';
+export type OrderDatePreset = '7d' | '14d' | 'this_month' | '30d' | 'custom';
 
 export const ORDER_DATE_PRESET_OPTIONS: { value: OrderDatePreset; label: string }[] = [
   { value: '7d', label: '7 ngày qua' },
+  { value: '14d', label: '14 ngày qua' },
   { value: 'this_month', label: 'Tháng này' },
   { value: '30d', label: '30 ngày qua' },
   { value: 'custom', label: 'Tùy chọn' },
+];
+
+export const CANCEL_RETURN_DATE_PRESET_OPTIONS: { value: OrderDatePreset; label: string }[] = [
+  { value: '7d', label: '1 tuần' },
+  { value: '14d', label: '2 tuần' },
+  { value: '30d', label: '1 tháng' },
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +51,10 @@ export function resolveOrderDateRange(
   const end = endOfLocalDay(now);
   if (preset === '7d') {
     const start = startOfLocalDay(new Date(Date.now() - 7 * DAY_MS));
+    return { startDate: start.toISOString(), endDate: end.toISOString() };
+  }
+  if (preset === '14d') {
+    const start = startOfLocalDay(new Date(Date.now() - 14 * DAY_MS));
     return { startDate: start.toISOString(), endDate: end.toISOString() };
   }
   if (preset === 'this_month') {

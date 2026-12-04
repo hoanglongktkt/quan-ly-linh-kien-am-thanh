@@ -91949,7 +91949,8 @@ var EMPTY_CANCEL_RETURN_COUNTERS = {
   total: 0,
   returned: 0,
   cancelled: 0,
-  rts: 0
+  rts: 0,
+  returning: 0
 };
 function cancelReturnRtsInner() {
   return {
@@ -91978,6 +91979,33 @@ function cancelReturnCancelledStatusInner() {
     ]
   };
 }
+function cancelReturnWarehouseReceivedInner() {
+  return {
+    $or: [
+      { local_status: "RETURN_RECEIVED" },
+      { "data.local_status": "RETURN_RECEIVED" },
+      { "data.localStatus": "RETURN_RECEIVED" },
+      { "data.internal_status": "RETURN_RECEIVED" },
+      { "data.scanFlag": "RETURN_RECEIVED" }
+    ]
+  };
+}
+function cancelReturnReturningInner() {
+  return {
+    $and: [
+      { shopee_cancel_return_kind: { $ne: "cancelled" } },
+      {
+        $or: [
+          cancelReturnReturnedInner(),
+          cancelReturnRtsInner(),
+          { shopee_order_status: "TO_RETURN" },
+          { status: "return_pending" }
+        ]
+      },
+      { $nor: [cancelReturnWarehouseReceivedInner()] }
+    ]
+  };
+}
 function orderCancelReturnKindFilter(kind) {
   const base = orderTabFilter("cancel_returns");
   const k = String(kind || "").trim().toLowerCase();
@@ -91990,6 +92018,9 @@ function orderCancelReturnKindFilter(kind) {
   if (k === "failed_delivery" || k === "rts") {
     return { $and: [base, rts] };
   }
+  if (k === "returning" || k === "in_return" || k === "dang_hoan_ve" || k === "dang-hoan-ve") {
+    return { $and: [base, cancelReturnReturningInner()] };
+  }
   if (k === "cancelled" || k === "cancel") {
     return {
       $and: [base, cancelReturnCancelledStatusInner(), { $nor: [returned, rts] }]
@@ -92001,6 +92032,7 @@ function parseCancelReturnKindParam(raw) {
   const k = String(raw || "").trim().toLowerCase();
   if (k === "refund_return" || k === "returned" || k === "return") return "refund_return";
   if (k === "failed_delivery" || k === "rts") return "failed_delivery";
+  if (k === "returning" || k === "in_return" || k === "dang_hoan_ve" || k === "dang-hoan-ve") return "returning";
   if (k === "cancelled" || k === "cancel") return "cancelled";
   return "";
 }
@@ -92332,6 +92364,7 @@ function peekCachedTabTotal(opts, tab, kind) {
     if (kind === "refund_return") return Number(c.cancel_returns_returned) || 0;
     if (kind === "cancelled") return Number(c.cancel_returns_cancelled) || 0;
     if (kind === "failed_delivery") return Number(c.cancel_returns_rts) || 0;
+    if (kind === "returning") return Number(c.cancel_returns_returning) || 0;
     return Number(c.cancel_returns) || 0;
   }
   return Number(c[t2]) || 0;
@@ -92841,6 +92874,8 @@ async function countOrdersByTabsFromStore(opts) {
     return_requests: 0,
     cancel_returns: 0,
     received_cancel_returns: 0,
+    cancel_returns_returning: 0,
+    returning: 0,
     web_orders: 0,
     external_orders: 0
   };
@@ -92925,7 +92960,7 @@ async function countOrdersByTabsFromStore(opts) {
       opTask,
       extTask,
       DonHoanHuyModel.countDocuments(buildDonHoanHuyPageFilter(opts)).maxTimeMS(3e3),
-      Promise.all(["", "refund_return", "cancelled", "failed_delivery"].map((kind) => OrderModel.countDocuments(mergeOrdersListFilters(match2, orderCancelReturnKindFilter(kind))).maxTimeMS(4e3)))
+      Promise.all(["", "refund_return", "cancelled", "failed_delivery", "returning"].map((kind) => OrderModel.countDocuments(mergeOrdersListFilters(match2, orderCancelReturnKindFilter(kind))).maxTimeMS(4e3)))
     ]);
     const row = aggRows?.[0] || {};
     const counts = { ...empty };
@@ -92942,6 +92977,8 @@ async function countOrdersByTabsFromStore(opts) {
     counts.cancel_returns_returned = Number(cancelCounts[1]) || 0;
     counts.cancel_returns_cancelled = Number(cancelCounts[2]) || 0;
     counts.cancel_returns_rts = Number(cancelCounts[3]) || 0;
+    counts.cancel_returns_returning = Number(cancelCounts[4]) || 0;
+    counts.returning = counts.cancel_returns_returning;
     counts.refund_return = counts.cancel_returns_returned;
     counts.cancelled = counts.cancel_returns_cancelled;
     counts.failed_delivery = counts.cancel_returns_rts;
@@ -93127,8 +93164,29 @@ async function queryOrdersPageFromStore(opts) {
       );
     }
     let carrierFilter = null;
-    if (!search && opts?.carrier && opts.carrier !== "all") {
-      carrierFilter = { shipping_carrier: String(opts.carrier) };
+    if (!search && isCancelReturnsTab && opts?.carrier && opts.carrier !== "all") {
+      const carrierKey = String(opts.carrier).trim().toLowerCase();
+      const carrierFields = [
+        "shipping_carrier",
+        "checkout_shipping_carrier",
+        "logistics_channel_name",
+        "data.shipping_carrier",
+        "data.checkout_shipping_carrier",
+        "data.logistics_channel_name",
+        "tracking_no",
+        "trackingNumber",
+        "data.tracking_no",
+        "data.trackingNumber"
+      ];
+      const text2 = (pattern) => ({ $or: carrierFields.map((field) => ({ [field]: { $regex: pattern } })) });
+      const instant = text2(/instant|hoa toc|grab|ahamove|bedelivery|green\s*sm/i);
+      const ghn = text2(/giao\s*hang\s*nhanh|giaohangnhanh|ghn|^gya/i);
+      const spx = text2(/spx|shopee\s*x?press|standard\s*express|^spx/i);
+      if (carrierKey === "instant") carrierFilter = instant;
+      else if (carrierKey === "ghn") carrierFilter = { $and: [ghn, { $nor: [instant] }] };
+      else if (carrierKey === "spx") carrierFilter = { $and: [spx, { $nor: [instant, ghn] }] };
+      else if (carrierKey === "other") carrierFilter = { $nor: [instant, ghn, spx] };
+      else carrierFilter = { shipping_carrier: carrierKey };
     }
     const printStatus = String(opts?.printStatus || "").trim().toLowerCase();
     let printFilter = null;
@@ -93199,7 +93257,7 @@ async function queryOrdersPageFromStore(opts) {
       requestedTab,
       kind
     );
-    const total = cachedTotal > 0 ? cachedTotal : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
+    const total = carrierFilter ? Number(await OrderModel.countDocuments(listFilter).maxTimeMS(4e3)) || 0 : cachedTotal > 0 ? cachedTotal : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
     console.log(
       `[MongoDB] queryOrdersPageFromStore tab=${requestedTab || "(none)"} rows=${docs.length} total=${total}`
     );
@@ -93218,6 +93276,7 @@ async function queryOrdersPageFromStore(opts) {
       counters.returned = Number(tabCounts.cancel_returns_returned) || 0;
       counters.cancelled = Number(tabCounts.cancel_returns_cancelled) || 0;
       counters.rts = Number(tabCounts.cancel_returns_rts) || 0;
+      counters.returning = Number(tabCounts.cancel_returns_returning ?? tabCounts.returning) || 0;
     }
     const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / pageSize) || 1);
     return {
@@ -134270,6 +134329,7 @@ async function refreshOrders(req, res) {
       groupPicking ? "pick" : "",
       req.query.startDate || req.query.start_date || "",
       req.query.endDate || req.query.end_date || "",
+      String(req.query.carrier || "").trim().toLowerCase(),
       tab === "external_orders" || searchQ ? externalOrderVersion : ""
     ].join("|");
     console.log(
@@ -134280,7 +134340,7 @@ async function refreshOrders(req, res) {
       let mergedOrders = [];
       let total = 0;
       let hasMore = false;
-      let counters = { total: 0, returned: 0, cancelled: 0, rts: 0 };
+      let counters = { total: 0, returned: 0, cancelled: 0, rts: 0, returning: 0 };
       if (req.aborted || req.destroyed) {
         return {
           success: false,
@@ -134469,7 +134529,8 @@ function orderCounterPayload(counts) {
       total: Number(safe.cancel_returns) || 0,
       returned: Number(safe.cancel_returns_returned ?? safe.refund_return) || 0,
       cancelled: Number(safe.cancel_returns_cancelled ?? safe.cancelled) || 0,
-      rts: Number(safe.cancel_returns_rts ?? safe.failed_delivery) || 0
+      rts: Number(safe.cancel_returns_rts ?? safe.failed_delivery) || 0,
+      returning: Number(safe.cancel_returns_returning ?? safe.returning) || 0
     }
   };
 }

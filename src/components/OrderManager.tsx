@@ -148,6 +148,7 @@ import {
 } from '../utils/groupPickingSort';
 import { onTabWake, type WakeInfo } from '../utils/tabWakeGate';
 import {
+  CANCEL_RETURN_DATE_PRESET_OPTIONS,
   defaultCustomDateInputs,
   resolveOrderDateRange,
   type OrderDatePreset,
@@ -171,6 +172,7 @@ import OrderDateFilter from './OrderDateFilter';
 import { MobileOrdersOverview, MobileOrderTabs, MobileActiveOrderTab, MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
 import {
   classifyShopeeCancelReturnKind,
+  isReturningCancelOrder,
   isShopeeCancelledStatus,
   isShopeeRtsFailedDelivery,
   isShopeeReturnRefundOrder,
@@ -179,6 +181,21 @@ import {
 
 function isReturnRequestOrder(order: Order): boolean {
   return isShopeeReturnRefundOrder(order);
+}
+
+function FilterChipGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 shrink-0 text-[11px] font-extrabold text-slate-500">{label}</span>
+      {children}
+    </div>
+  );
 }
 
 function hasReturnRequestFlag(order: Order): boolean {
@@ -689,7 +706,7 @@ const MOBILE_ORDER_TABS: readonly { id: OrderTab; label: string }[] = [
   { id: 'web_orders', label: 'Đơn trên web' },
 ];
 
-type CancelReturnTab = 'all' | 'refund_return' | 'cancelled' | 'failed_delivery';
+type CancelReturnTab = 'all' | 'returning' | 'refund_return' | 'cancelled' | 'failed_delivery';
 
 const ORDER_TAB_SET = new Set<string>([
   'all',
@@ -766,7 +783,7 @@ function readStoredCancelTab(): CancelReturnTab {
   try {
     const params = new URLSearchParams(window.location.search);
     const raw = params.get('cancelTab') || sessionStorage.getItem('omni_cancel_tab') || 'all';
-    if (raw === 'refund_return' || raw === 'cancelled' || raw === 'failed_delivery' || raw === 'all') {
+    if (raw === 'refund_return' || raw === 'returning' || raw === 'cancelled' || raw === 'failed_delivery' || raw === 'all') {
       return raw;
     }
   } catch {
@@ -814,7 +831,7 @@ interface OrderManagerProps {
     total: number;
     totalPages: number;
     hasMore: boolean;
-    counters?: { total: number; returned: number; cancelled: number; rts: number };
+    counters?: { total: number; returned: number; cancelled: number; rts: number; returning?: number };
   };
   onUpdateOrders: (orders: Order[], opts?: { persist?: boolean; invalidateList?: boolean }) => void;
   /** Chỉ đọc lại orders từ DB local — dùng sau xác nhận/in đơn để không ghi đè trạng thái */
@@ -1013,6 +1030,7 @@ function resolveCancelReturnBucket(order: Order): Exclude<CancelReturnTab, 'all'
 
 function matchesCancelReturnTab(order: Order, tab: CancelReturnTab): boolean {
   if (tab === 'all') return true;
+  if (tab === 'returning') return isReturningCancelOrder(order);
   return resolveCancelReturnBucket(order) === tab;
 }
 
@@ -1040,10 +1058,17 @@ function matchesStrictDisplaySubTab(
   if (subTab === 'return_requests') return hasOrderReturnSn(order);
   if (subTab !== 'cancel_returns') return true;
   if (cancelTab === 'refund_return') return hasOrderReturnSn(order);
+  if (cancelTab === 'returning') return isReturningCancelOrder(order);
   if (cancelTab === 'cancelled') {
     return isOrderCancelledStatus(order) && !hasOrderReturnSn(order) && !order.is_rts;
   }
-  if (cancelTab === 'failed_delivery') return order.is_rts === true;
+  if (cancelTab === 'failed_delivery') {
+    return (
+      order.is_rts === true ||
+      String(order.sub_status || '').toUpperCase() === 'RTS' ||
+      order.shopee_cancel_return_kind === 'failed_delivery'
+    );
+  }
   return true;
 }
 
@@ -1195,6 +1220,11 @@ export default function OrderManager({
     activeSubTab === 'cancel_returns' ? cancelReturnKindParam(cancelReturnTab) : undefined;
   /** Primitive key — chỉ đổi khi sub-tab Hủy/Hoàn thật sự đổi, tránh object/array deps. */
   const listFetchKind = activeSubTab === 'cancel_returns' ? cancelReturnTab : '';
+  /** Lọc ĐVVC: chỉ gửi server-side ở tab Đơn Hủy/Hoàn; tab khác giữ client-side. */
+  const [selectedShippingCarrier, setSelectedShippingCarrier] =
+    useState<ShippingCarrierFilter>('all');
+  const selectedShippingCarrierRef = useRef<ShippingCarrierFilter>('all');
+  selectedShippingCarrierRef.current = selectedShippingCarrier;
   const [selectedShopId, setSelectedShopId] = useState<string>('all');
   const [selectedPlatform, setSelectedPlatform] = useState<'all' | 'shopee' | 'tiktok' | 'lazada' | 'woocommerce' | 'manual'>(() =>
     activeSubTab === 'web_orders'
@@ -1255,7 +1285,7 @@ export default function OrderManager({
     return resolveOrderDateRange(datePresetRef.current);
   }, []);
   /** Primitive SSOT cho useEffect fetch — không đưa object shops/filters/dateRange vào deps. */
-  const ordersFetchKey = [shopIdsKey, dateRangeKey, activeSubTab, listFetchKind].join('::');
+  const ordersFetchKey = [shopIdsKey, dateRangeKey, activeSubTab, listFetchKind, selectedShippingCarrier].join('::');
   const shopsBootRef = useRef(false);
   const [shopsBootReady, setShopsBootReady] = useState(false);
   /**
@@ -1294,7 +1324,11 @@ export default function OrderManager({
         print_status:
           opts?.print_status ??
           (printStatusFilterRef.current !== 'all' ? printStatusFilterRef.current : undefined),
-        carrier: opts?.carrier ?? (selectedShippingCarrierRef.current !== 'all' ? selectedShippingCarrierRef.current : undefined),
+        carrier:
+          opts?.carrier ??
+          (activeSubTabRef.current === 'cancel_returns' && selectedShippingCarrierRef.current !== 'all'
+            ? selectedShippingCarrierRef.current
+            : undefined),
         startDate: opts?.startDate || range.startDate,
         endDate: opts?.endDate || range.endDate,
         groupPicking,
@@ -1439,7 +1473,7 @@ export default function OrderManager({
       try {
         const fetchCounterForShops = async (ids: string[]): Promise<{
           counts: Record<string, number>;
-          counters?: { total?: number; returned?: number; cancelled?: number; rts?: number };
+          counters?: { total?: number; returned?: number; cancelled?: number; rts?: number; returning?: number };
         } | null> => {
           const params = new URLSearchParams();
           params.set('t', String(Date.now()));
@@ -1464,14 +1498,14 @@ export default function OrderManager({
           return {
             counts: json.counts as Record<string, number>,
             counters: json.counters as
-              | { total?: number; returned?: number; cancelled?: number; rts?: number }
+              | { total?: number; returned?: number; cancelled?: number; rts?: number; returning?: number }
               | undefined,
           };
         };
         const responses = await Promise.all([fetchCounterForShops(shopIds)]);
         const ok = responses.filter(Boolean) as Array<{
           counts: Record<string, number>;
-          counters?: { total?: number; returned?: number; cancelled?: number; rts?: number };
+          counters?: { total?: number; returned?: number; cancelled?: number; rts?: number; returning?: number };
         }>;
         if (ok.length === 0) return null;
         const mergedCounts: Record<string, number> = {};
@@ -1485,18 +1519,22 @@ export default function OrderManager({
           returned: 0,
           cancelled: 0,
           rts: 0,
+          returning: 0,
         };
         ok.forEach((res) => {
           mergedCounters.total += Number(res.counters?.total) || 0;
           mergedCounters.returned += Number(res.counters?.returned) || 0;
           mergedCounters.cancelled += Number(res.counters?.cancelled) || 0;
           mergedCounters.rts += Number(res.counters?.rts) || 0;
+          mergedCounters.returning += Number(res.counters?.returning) || 0;
         });
-        if (mergedCounters.total || mergedCounters.returned || mergedCounters.cancelled || mergedCounters.rts) {
+        if (mergedCounters.total || mergedCounters.returned || mergedCounters.cancelled || mergedCounters.rts || mergedCounters.returning) {
           mergedCounts.cancel_returns = mergedCounters.total || mergedCounts.cancel_returns || 0;
           mergedCounts.cancel_returns_returned = mergedCounters.returned;
           mergedCounts.cancel_returns_cancelled = mergedCounters.cancelled;
           mergedCounts.cancel_returns_rts = mergedCounters.rts;
+          mergedCounts.cancel_returns_returning = mergedCounters.returning;
+          mergedCounts.returning = mergedCounters.returning;
           mergedCounts.refund_return = mergedCounters.returned;
           mergedCounts.cancelled = mergedCounters.cancelled;
           mergedCounts.failed_delivery = mergedCounters.rts;
@@ -2408,6 +2446,9 @@ export default function OrderManager({
           tab: expectedTab,
           q: searchQuery.trim() || undefined,
           kind: expectedKind,
+          carrier: activeSubTab === 'cancel_returns' && selectedShippingCarrier !== 'all'
+            ? selectedShippingCarrier
+            : undefined,
           signal: controller.signal,
           ...(hasSavedPosOrders ? { force: true, bustCache: true } : {}),
         }),
@@ -2515,7 +2556,9 @@ export default function OrderManager({
           page: 1,
           limit: ORDERS_PAGE_SIZE,
           merge: false,
-          carrier: selectedShippingCarrier,
+          carrier: activeSubTab === 'cancel_returns' && selectedShippingCarrier !== 'all'
+            ? selectedShippingCarrier
+            : undefined,
           tab: orderListTabForQuery(activeSubTab, q),
           q: q || undefined,
           kind:
@@ -3666,6 +3709,16 @@ export default function OrderManager({
         );
         ordersRef.current = patched;
         onUpdateOrders(patched, { persist: false });
+        void fetchOrderCounts({ force: true });
+        void fetchOrdersWithShop({
+          silent: true,
+          page: currentPageRef.current,
+          limit: ORDERS_PAGE_SIZE,
+          merge: false,
+          tab: 'cancel_returns',
+          kind: cancelReturnKindParam(cancelReturnTabRef.current),
+          carrier: selectedShippingCarrierRef.current !== 'all' ? selectedShippingCarrierRef.current : undefined,
+        });
         showToast(`Đã xác nhận nhận hàng hoàn #${order.orderSn}`);
         onAddLog({
           id: `log-${Date.now()}`,
@@ -3683,7 +3736,7 @@ export default function OrderManager({
         setConfirmingReturnId(null);
       }
     },
-    [onAddLog, onUpdateOrders],
+    [fetchOrderCounts, fetchOrdersWithShop, onAddLog, onUpdateOrders],
   );
 
   /** Đẩy mã miss lên Backend queue — worker dò Shopee + ghi cờ độc lập FE. */
@@ -4622,12 +4675,6 @@ export default function OrderManager({
   // Multi-select bulk state
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [showBulkActionsDropdown, setShowBulkActionsDropdown] = useState(false);
-  /** Lọc ĐVVC: all | spx | ghn | instant | other — mặc định luôn `'all'`. */
-  const [selectedShippingCarrier, setSelectedShippingCarrier] =
-    useState<ShippingCarrierFilter>('all');
-  const selectedShippingCarrierRef = useRef<ShippingCarrierFilter>('all');
-  selectedShippingCarrierRef.current = selectedShippingCarrier;
-
   // Detail Modal & Bulk Print Modal
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
@@ -7552,6 +7599,8 @@ export default function OrderManager({
       Number(sc.cancel_returns_cancelled) || Number(c?.cancelled) || 0;
     const rts =
       Number(sc.cancel_returns_rts ?? sc.failed_delivery) || Number(c?.rts) || 0;
+    const returning =
+      Number(sc.cancel_returns_returning ?? sc.returning) || Number(c?.returning) || 0;
     const fromParts = returned + cancelled + rts;
     const fromServer = Number(sc.cancel_returns) || 0;
     // Khi đang ở sub-tab "Tất cả" của Đơn Hủy/Hoàn: meta.total = tổng list đã lọc Hủy/Hoàn.
@@ -7560,7 +7609,7 @@ export default function OrderManager({
         ? Number(ordersMeta?.total) || 0
         : 0;
     const total = fromServer || fromParts || fromCancelListMeta || 0;
-    return { refund_return: returned, cancelled, failed_delivery: rts, all: total };
+    return { refund_return: returned, returning, cancelled, failed_delivery: rts, all: total };
   }, [
     activeSubTab,
     cancelReturnTab,
@@ -7570,12 +7619,11 @@ export default function OrderManager({
   ]);
 
   const getCancelReturnCount = (tab: CancelReturnTab) => Number(cancelReturnKindCounts[tab]) || 0;
-
-  const cancelReturnTabItems: { id: CancelReturnTab; label: string }[] = [
+  const cancelReturnStatusOptions: { id: CancelReturnTab; label: string }[] = [
     { id: 'all', label: 'Tất cả' },
-    { id: 'refund_return', label: 'Đơn Trả hàng Hoàn tiền' },
-    { id: 'cancelled', label: 'Đơn Hủy' },
-    { id: 'failed_delivery', label: 'Đơn Giao hàng không thành công' },
+    { id: 'returning', label: 'Đang hoàn về' },
+    { id: 'cancelled', label: 'Hủy trước khi giao' },
+    { id: 'failed_delivery', label: 'Giao không thành công' },
   ];
 
   /** Main Tab badge — SSOT duy nhất: `/api/orders/counter` (`serverOrderCounts`). */
@@ -7717,7 +7765,8 @@ export default function OrderManager({
     return ordersPoolBeforeCarrier
       .filter((order) => {
         if (searchQuery.trim()) return true;
-        // Mobile ẩn panel ĐVVC — không áp filter carrier (tránh Empty State giả).
+        // Tab Hủy/Hoàn đã lọc ĐVVC trên server; các tab khác giữ client-side cũ.
+        if (activeSubTab === 'cancel_returns') return true;
         if (isMobileViewport) return true;
         return orderMatchesShippingCarrierFilter(order, selectedShippingCarrier);
       })
@@ -10096,29 +10145,46 @@ export default function OrderManager({
       )}
 
       {activeSubTab === 'cancel_returns' && (
-        <div className="bg-white border border-gray-100 rounded-2xl shadow-xs overflow-x-auto">
-          <div className="flex min-w-max border-b border-gray-100 px-2">
-            {cancelReturnTabItems.map((tab) => {
-              const active = cancelReturnTab === tab.id;
-              const count = getCancelReturnCount(tab.id);
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setCancelReturnTab(tab.id);
-                    setCurrentPage((p) => (p === 1 ? p : 1));
-                  }}
-                  className={`px-4 py-3 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
-                    active
-                      ? 'border-orange-500 text-orange-600'
-                      : 'border-transparent text-gray-600 hover:text-orange-500'
-                  }`}
-                >
-                  {tab.label} ({count})
+        <div className="om-cancel-return-filter rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+          <div className="relative mb-3 w-full">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-600" />
+            <input
+              type="text"
+              placeholder="Tìm tên khách, số điện thoại, mã đơn hoặc mã vận đơn..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+              className="h-9 w-full rounded-xl border border-blue-200 bg-slate-50 pl-9 pr-9 text-xs font-semibold text-slate-900 outline-none focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100"
+            />
+            {searchQuery && (
+              <button type="button" aria-label="Xóa tìm kiếm" onClick={() => { setSearchQuery(''); setCurrentPage(1); }} className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:bg-blue-50 hover:text-blue-700">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex flex-col gap-2.5">
+            <FilterChipGroup label="Theo nhà vận chuyển">
+              {([
+                ['all', 'Tất cả'], ['ghn', 'GHN'], ['spx', 'SPX Express'], ['instant', 'Hỏa tốc'], ['other', 'Khác'],
+              ] as const).map(([key, label]) => (
+                <button key={key} type="button" onClick={() => { setSelectedShippingCarrier(key); setSelectedOrderIds([]); setCurrentPage(1); }} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${selectedShippingCarrier === key ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'}`}>
+                  {label}
                 </button>
-              );
-            })}
+              ))}
+            </FilterChipGroup>
+            <FilterChipGroup label="Theo trạng thái">
+              {cancelReturnStatusOptions.map((option) => (
+                <button key={option.id} type="button" onClick={() => { setCancelReturnTab(option.id); setCurrentPage(1); setSelectedOrderIds([]); }} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${cancelReturnTab === option.id ? 'border-orange-500 bg-orange-500 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-orange-300'}`}>
+                  {option.label} ({getCancelReturnCount(option.id)})
+                </button>
+              ))}
+            </FilterChipGroup>
+            <FilterChipGroup label="Theo ngày">
+              {CANCEL_RETURN_DATE_PRESET_OPTIONS.map((option) => (
+                <button key={option.value} type="button" onClick={() => { setDatePreset(option.value); setCurrentPage(1); }} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${datePreset === option.value ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'}`}>
+                  {option.label}
+                </button>
+              ))}
+            </FilterChipGroup>
           </div>
         </div>
       )}
@@ -10159,7 +10225,7 @@ export default function OrderManager({
       )}
 
       {/* 4. FILTER BOX — search + ĐVVC (ẩn trên màn sản phẩm trong đơn) */}
-      {activeSubTab !== 'order_products' && (
+      {activeSubTab !== 'order_products' && activeSubTab !== 'cancel_returns' && (
       <div className="om-orders-filters-panel om-orders-carrier-bar bg-white p-5 max-md:p-4 rounded-3xl border border-gray-100 shadow-xs">
         <div className="om-orders-carrier-filters-row flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="relative w-full min-w-0 xl:order-2 xl:w-[250px] xl:shrink-0 2xl:w-[280px]">
@@ -10193,7 +10259,6 @@ export default function OrderManager({
             activeSubTab === 'pending_verification' ||
             activeSubTab === 'unprocessed' ||
             activeSubTab === 'processed' ||
-            activeSubTab === 'cancel_returns' ||
             activeSubTab === 'received_cancel_returns' ||
             activeSubTab === 'handed_over_carrier') && (
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-2 xl:border-l xl:border-slate-200 xl:pl-3">
