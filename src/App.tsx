@@ -667,6 +667,7 @@ export default function App() {
   /** Tab/kind đã apply gần nhất — OrderManager dùng để ẩn Filter/Pagination khi data lệch tab. */
   const [ordersAppliedTab, setOrdersAppliedTab] = useState('');
   const [ordersAppliedKind, setOrdersAppliedKind] = useState('');
+  const [ordersAppliedCancelScope, setOrdersAppliedCancelScope] = useState('');
   /** true chỉ sau khi ĐÃ có ít nhất 1 response thành công (success:true) từ
    * /api/orders/refresh — dùng để phân biệt "chưa tải xong lần đầu" (phải hiện
    * loading) với "đã tải xong và THẬT SỰ không có đơn nào" (mới hiện "0 đơn").
@@ -1155,7 +1156,8 @@ export default function App() {
     const kind = String(opts?.kind || '').trim().toLowerCase();
     const startDate = String(opts?.startDate || '').trim();
     const endDate = String(opts?.endDate || '').trim();
-    const carrier = String(opts?.carrier || '').trim().toLowerCase();
+    const carrier = tab === 'cancel_returns' && !q ? String(opts?.carrier || '').trim().toLowerCase() : '';
+    const cancelScope = [carrier || 'all', startDate, endDate].join('|');
     const shopIds = normalizeShopIdsParam(opts?.shopIds, opts?.shopId);
     const shopKey = shopIds.join(',') || 'all';
     const force = Boolean(opts?.force);
@@ -1177,6 +1179,7 @@ export default function App() {
         lastAppliedOrdersKindRef.current = kind;
         setOrdersAppliedTab(tab);
         setOrdersAppliedKind(kind);
+        setOrdersAppliedCancelScope(cancelScope);
         setHasLoadedOrdersOnce(true);
         setOrdersLoading(false);
       }
@@ -1444,6 +1447,7 @@ export default function App() {
       lastAppliedOrdersKindRef.current = kind;
       setOrdersAppliedTab(tab);
       setOrdersAppliedKind(kind);
+      setOrdersAppliedCancelScope(cancelScope);
       const nextMeta = {
         page: currentPage,
         pageSize,
@@ -3405,6 +3409,7 @@ export default function App() {
               onPrepareTabFetch={prepareOrdersListFetch}
               ordersAppliedTab={ordersAppliedTab}
               ordersAppliedKind={ordersAppliedKind}
+              ordersAppliedCancelScope={ordersAppliedCancelScope}
               ordersLoading={ordersLoading || (!hasLoadedOrdersOnce && orders.length === 0)}
               shops={settings.shops || []}
               systemFees={settings.systemFees ?? []}

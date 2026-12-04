@@ -130,6 +130,7 @@ import {
   getShippingCarrierGroup,
   orderMatchesShippingCarrierFilter,
   type ShippingCarrierFilter,
+  type CancelReturnCarrierFilter,
 } from '../utils/shippingCarrier';
 import { resolveOrderShopDisplayName } from '../utils/resolveOrderShopName';
 import {
@@ -865,6 +866,7 @@ interface OrderManagerProps {
   /** Tab API đã apply — khớp với activeSubTab thì mới hiện Filter/Pagination. */
   ordersAppliedTab?: string;
   ordersAppliedKind?: string;
+  ordersAppliedCancelScope?: string;
   /** Gọi trước fetch tab/shop/date — xóa stale list. */
   onPrepareTabFetch?: () => void;
   shops: ConnectedShop[];
@@ -1185,6 +1187,7 @@ export default function OrderManager({
   ordersLoading = false,
   ordersAppliedTab = '',
   ordersAppliedKind = '',
+  ordersAppliedCancelScope = '',
   onPrepareTabFetch,
   shops, 
   systemFees = [],
@@ -1222,8 +1225,8 @@ export default function OrderManager({
   const listFetchKind = activeSubTab === 'cancel_returns' ? cancelReturnTab : '';
   /** Lọc ĐVVC: chỉ gửi server-side ở tab Đơn Hủy/Hoàn; tab khác giữ client-side. */
   const [selectedShippingCarrier, setSelectedShippingCarrier] =
-    useState<ShippingCarrierFilter>('all');
-  const selectedShippingCarrierRef = useRef<ShippingCarrierFilter>('all');
+    useState<CancelReturnCarrierFilter>('all');
+  const selectedShippingCarrierRef = useRef<CancelReturnCarrierFilter>('all');
   selectedShippingCarrierRef.current = selectedShippingCarrier;
   const [selectedShopId, setSelectedShopId] = useState<string>('all');
   const [selectedPlatform, setSelectedPlatform] = useState<'all' | 'shopee' | 'tiktok' | 'lazada' | 'woocommerce' | 'manual'>(() =>
@@ -1285,7 +1288,7 @@ export default function OrderManager({
     return resolveOrderDateRange(datePresetRef.current);
   }, []);
   /** Primitive SSOT cho useEffect fetch — không đưa object shops/filters/dateRange vào deps. */
-  const ordersFetchKey = [shopIdsKey, dateRangeKey, activeSubTab, listFetchKind, selectedShippingCarrier].join('::');
+  const ordersFetchKey = [shopIdsKey, dateRangeKey, activeSubTab, listFetchKind, activeSubTab === 'cancel_returns' ? selectedShippingCarrier : ''].join('::');
   const shopsBootRef = useRef(false);
   const [shopsBootReady, setShopsBootReady] = useState(false);
   /**
@@ -7585,40 +7588,17 @@ export default function OrderManager({
     }
   }, [activeSubTab, fetchFulfillmentProducts, fetchOrderCounts, fetchOrdersWithShop, isPullRefreshing, listKind, searchQuery]);
 
-  /**
-   * Counter 3 nhóm Hủy/Hoàn/RTS — CHỈ đọc counter Đơn Hủy/Hoàn từ BE.
-   * CẤM dùng ordersMeta.counters.total (dễ dính total tab "Tất cả đơn hàng")
-   * và CẤM array.length trang 50.
-   */
-  const cancelReturnKindCounts = useMemo(() => {
-    const c = ordersMeta?.counters;
-    const sc = serverOrderCounts || {};
-    const returned =
-      Number(sc.cancel_returns_returned ?? sc.refund_return) || Number(c?.returned) || 0;
-    const cancelled =
-      Number(sc.cancel_returns_cancelled) || Number(c?.cancelled) || 0;
-    const rts =
-      Number(sc.cancel_returns_rts ?? sc.failed_delivery) || Number(c?.rts) || 0;
-    const returning =
-      Number(sc.cancel_returns_returning ?? sc.returning) || Number(c?.returning) || 0;
-    const fromParts = returned + cancelled + rts;
-    const fromServer = Number(sc.cancel_returns) || 0;
-    // Khi đang ở sub-tab "Tất cả" của Đơn Hủy/Hoàn: meta.total = tổng list đã lọc Hủy/Hoàn.
-    const fromCancelListMeta =
-      activeSubTab === 'cancel_returns' && cancelReturnTab === 'all'
-        ? Number(ordersMeta?.total) || 0
-        : 0;
-    const total = fromServer || fromParts || fromCancelListMeta || 0;
-    return { refund_return: returned, returning, cancelled, failed_delivery: rts, all: total };
-  }, [
-    activeSubTab,
-    cancelReturnTab,
-    ordersMeta?.counters,
-    ordersMeta?.total,
-    serverOrderCounts,
-  ]);
-
-  const getCancelReturnCount = (tab: CancelReturnTab) => Number(cancelReturnKindCounts[tab]) || 0;
+  const cancelScopeReady = activeSubTab !== 'cancel_returns' || Boolean(searchQuery.trim()) ||
+    ordersAppliedCancelScope === `${selectedShippingCarrier}|${dateRangeKey}`;
+  const scopedCounters = !ordersLoading && cancelScopeReady && !searchQuery.trim() &&
+    ordersAppliedTab === 'cancel_returns' ? ordersMeta?.counters : undefined;
+  const cancelReturnKindCounts = {
+    all: scopedCounters?.total,
+    refund_return: scopedCounters?.returned,
+    returning: scopedCounters?.returning,
+    cancelled: scopedCounters?.cancelled,
+    failed_delivery: scopedCounters?.rts,
+  };
   const cancelReturnStatusOptions: { id: CancelReturnTab; label: string }[] = [
     { id: 'all', label: 'Tất cả' },
     { id: 'returning', label: 'Đang hoàn về' },
@@ -7720,7 +7700,7 @@ export default function OrderManager({
       ? cancelReturnKindParam(cancelReturnTab) || ''
       : '';
   const ordersListReady =
-    !ordersLoading &&
+    !ordersLoading && cancelScopeReady &&
     (ordersAppliedTab || '') === expectedListTab &&
     (ordersAppliedKind || '') === expectedListKind;
 
@@ -7767,7 +7747,7 @@ export default function OrderManager({
         if (searchQuery.trim()) return true;
         // Tab Hủy/Hoàn đã lọc ĐVVC trên server; các tab khác giữ client-side cũ.
         if (activeSubTab === 'cancel_returns') return true;
-        if (isMobileViewport) return true;
+        if (isMobileViewport || selectedShippingCarrier === 'viettel') return true;
         return orderMatchesShippingCarrierFilter(order, selectedShippingCarrier);
       })
       .sort((a, b) => {
@@ -7799,6 +7779,13 @@ export default function OrderManager({
    */
   const displayOrders = useMemo(() => {
     if (searchQuery.trim()) return filteredOrders;
+    if (activeSubTab === 'cancel_returns') {
+      if (!ordersListReady) return [];
+      // Chỉ loại tại chỗ đơn vừa xác nhận nhận kho; trạng thái còn lại do truy vấn quyết định.
+      return cancelReturnTab === 'returning'
+        ? filteredOrders.filter((order) => !isWarehouseReturnReceived(order))
+        : filteredOrders;
+    }
     const strict = filteredOrders.filter((order) =>
       matchesStrictDisplaySubTab(order, activeSubTab, cancelReturnTab),
     );
@@ -7818,7 +7805,7 @@ export default function OrderManager({
         (sn && (confirmed.has(sn) || confirmed.has(`shopee-${sn}`)))
       );
     });
-  }, [filteredOrders, activeSubTab, cancelReturnTab, searchQuery]);
+  }, [filteredOrders, activeSubTab, cancelReturnTab, searchQuery, ordersListReady]);
 
   /** Badge > 0 nhưng list trống — fetch lại counter (bỏ cache 30s) một lần. */
   const ghostPendingCounterKeyRef = useRef('');
@@ -10164,7 +10151,7 @@ export default function OrderManager({
           <div className="flex flex-col gap-2.5">
             <FilterChipGroup label="Theo nhà vận chuyển">
               {([
-                ['all', 'Tất cả'], ['ghn', 'GHN'], ['spx', 'SPX Express'], ['instant', 'Hỏa tốc'], ['other', 'Khác'],
+                ['all', 'Tất cả'], ['ghn', 'GHN'], ['spx', 'SPX Express'], ['viettel', 'Viettel Post'], ['instant', 'Hỏa tốc'], ['other', 'Khác'],
               ] as const).map(([key, label]) => (
                 <button key={key} type="button" onClick={() => { setSelectedShippingCarrier(key); setSelectedOrderIds([]); setCurrentPage(1); }} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${selectedShippingCarrier === key ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'}`}>
                   {label}
@@ -10174,7 +10161,7 @@ export default function OrderManager({
             <FilterChipGroup label="Theo trạng thái">
               {cancelReturnStatusOptions.map((option) => (
                 <button key={option.id} type="button" onClick={() => { setCancelReturnTab(option.id); setCurrentPage(1); setSelectedOrderIds([]); }} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${cancelReturnTab === option.id ? 'border-orange-500 bg-orange-500 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-orange-300'}`}>
-                  {option.label} ({getCancelReturnCount(option.id)})
+                  {option.label} ({cancelReturnKindCounts[option.id] ?? '…'})
                 </button>
               ))}
             </FilterChipGroup>

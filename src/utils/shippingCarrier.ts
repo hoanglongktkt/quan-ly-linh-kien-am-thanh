@@ -2,6 +2,41 @@ import type { Order } from '../types';
 
 export type ShippingCarrierFilter = 'all' | 'spx' | 'ghn' | 'instant' | 'other';
 
+export const CANCEL_RETURN_CARRIER_RULES = [
+  ['instant', /instant|h(?:o[ảa]|[ỏo]a)\s*t[ốo]c|grab\s*express|\bgrab\b|ahamove|be\s*delivery|green\s*sm/i],
+  ['ghn', /giao\s*h[àa]ng\s*nhanh|\bghn\b|\bgy[a-z0-9]{6,}\b/i],
+  ['viettel', /viet\s*tel|\bvtp\b/i],
+  ['spx', /spx|shopee\s*(?:express|xpress)|standard\s*express/i],
+] as const;
+
+export type CancelReturnCarrierFilter = ShippingCarrierFilter | 'viettel';
+
+const CANCEL_RETURN_CARRIER_FIELDS = [
+  'shipping_carrier', 'shippingCarrier', 'checkout_shipping_carrier', 'checkoutShippingCarrier',
+  'carrier', 'logistics_channel_name', 'logisticsChannelName', 'shipping_type', 'shippingType',
+  'tracking_no', 'trackingNumber', 'shopee_tracking_number', 'return_tracking_no', 'returnTrackingNumber',
+  ...['package_list', 'packageList'].flatMap((list) => [
+    'shipping_carrier', 'shippingCarrier', 'checkout_shipping_carrier', 'checkoutShippingCarrier',
+    'tracking_number', 'tracking_no', 'trackingNumber',
+  ].map((field) => `${list}.0.${field}`)),
+];
+
+export function buildCancelReturnCarrierFilter(carrier: string): Record<string, unknown> | null {
+  if (!carrier || carrier === 'all') return null;
+  const rules = CANCEL_RETURN_CARRIER_RULES.map(([key, pattern]) => ({
+    key,
+    match: { $or: CANCEL_RETURN_CARRIER_FIELDS.flatMap((field) => [
+      { [field]: { $regex: pattern } },
+      { [`data.${field}`]: { $regex: pattern } },
+    ]) },
+  }));
+  if (carrier === 'other') return { $nor: rules.map(({ match }) => match) };
+  const index = rules.findIndex(({ key }) => key === carrier);
+  if (index < 0) return { shipping_carrier: carrier };
+  const { match } = rules[index];
+  return index === 0 ? match : { $and: [match, { $nor: rules.slice(0, index).map((rule) => rule.match) }] };
+}
+
 /** Bỏ dấu tiếng Việt để so khớp ổn định (Hỏa Tốc → hoa toc). */
 function stripDiacritics(value: string): string {
   return value

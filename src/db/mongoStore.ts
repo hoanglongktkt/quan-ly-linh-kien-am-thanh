@@ -1,4 +1,5 @@
 import { buildOrderCustomerSearchClauses } from "../utils/orderCustomerSearch";
+import { buildCancelReturnCarrierFilter } from "../utils/shippingCarrier";
 import { reconcileShipmentReview } from '../../modules/orders/shipmentReview.ts';
 import { coerceShopeeWatermarkDate, isValidTrackingNo } from "../../modules/orders/repositoryValues.ts";
 export { isValidTrackingNo } from "../../modules/orders/repositoryValues.ts";
@@ -9210,7 +9211,7 @@ function buildTabFlagProjectStage(): Record<string, unknown> {
   };
 }
 
-function facetStatusIn(values: string[]): Record<string, unknown>[] {
+function facetStatusIn(values: string[]): [mongoose.PipelineStage.Match, mongoose.PipelineStage.Count] {
   return [{ $match: { s: { $in: values } } }, { $count: "n" }];
 }
 
@@ -9459,7 +9460,7 @@ const ORDER_LIST_UI_PROJECTION: Record<string, 1> = {
   "data.shipping_type": 1,
 };
 
-function facetAnd(match: Record<string, unknown>): Record<string, unknown>[] {
+function facetAnd(match: Record<string, unknown>): [mongoose.PipelineStage.Match, mongoose.PipelineStage.Count] {
   return [{ $match: match }, { $count: "n" }];
 }
 
@@ -10676,31 +10677,10 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
         `[MongoDB] queryOrdersPageFromStore unknown tab=${requestedTab} — không count toàn DB`,
       );
     }
-    let carrierFilter: Record<string, unknown> | null = null;
-    if (!search && isCancelReturnsTab && opts?.carrier && opts.carrier !== "all") {
-      const carrierKey = String(opts.carrier).trim().toLowerCase();
-      const carrierFields = [
-        "shipping_carrier",
-        "checkout_shipping_carrier",
-        "logistics_channel_name",
-        "data.shipping_carrier",
-        "data.checkout_shipping_carrier",
-        "data.logistics_channel_name",
-        "tracking_no",
-        "trackingNumber",
-        "data.tracking_no",
-        "data.trackingNumber",
-      ];
-      const text = (pattern: RegExp) => ({ $or: carrierFields.map((field) => ({ [field]: { $regex: pattern } })) });
-      const instant = text(/instant|hoa toc|grab|ahamove|bedelivery|green\s*sm/i);
-      const ghn = text(/giao\s*hang\s*nhanh|giaohangnhanh|ghn|^gya/i);
-      const spx = text(/spx|shopee\s*x?press|standard\s*express|^spx/i);
-      if (carrierKey === "instant") carrierFilter = instant;
-      else if (carrierKey === "ghn") carrierFilter = { $and: [ghn, { $nor: [instant] }] };
-      else if (carrierKey === "spx") carrierFilter = { $and: [spx, { $nor: [instant, ghn] }] };
-      else if (carrierKey === "other") carrierFilter = { $nor: [instant, ghn, spx] };
-      else carrierFilter = { shipping_carrier: carrierKey };
-    }
+    const scopedCancelReturns = isCancelReturnsTab && !search;
+    const carrierFilter = scopedCancelReturns
+      ? buildCancelReturnCarrierFilter(String(opts?.carrier || '').trim().toLowerCase())
+      : null;
     const printStatus = String(opts?.printStatus || "").trim().toLowerCase();
     let printFilter: Record<string, unknown> | null = null;
     if (printStatus === "printed" || printStatus === "da-in" || printStatus === "true") {
@@ -10778,7 +10758,7 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
         "[MongoDB] queryOrdersPageFromStore find failed:",
         findErr?.message || findErr,
       );
-      if (isExternalOrdersTab) throw findErr;
+      if (isExternalOrdersTab || scopedCancelReturns) throw findErr;
       return { ...empty, page, pageSize };
     }
 
@@ -10792,8 +10772,30 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       requestedTab,
       kind,
     );
-    const total = carrierFilter
-      ? Number(await OrderModel.countDocuments(listFilter).maxTimeMS(4000)) || 0
+    const counters = { ...EMPTY_CANCEL_RETURN_COUNTERS };
+    if (scopedCancelReturns) {
+      const [row] = await OrderModel.aggregate([
+        { $match: mergeOrdersListFilters(firstMatch, orderCancelReturnKindFilter(), carrierFilter, printFilter) } as any,
+        { $facet: {
+          total: [{ $count: 'n' }] as mongoose.PipelineStage[],
+          returned: facetAnd(orderCancelReturnKindFilter('refund_return')),
+          cancelled: facetAnd(orderCancelReturnKindFilter('cancelled')),
+          rts: facetAnd(orderCancelReturnKindFilter('failed_delivery')),
+          returning: facetAnd(orderCancelReturnKindFilter('returning')),
+        } },
+      ]).option({ maxTimeMS: 4000 });
+      counters.total = facetN(row, 'total');
+      counters.returned = facetN(row, 'returned');
+      counters.cancelled = facetN(row, 'cancelled');
+      counters.rts = facetN(row, 'rts');
+      counters.returning = facetN(row, 'returning');
+    }
+    const total = scopedCancelReturns
+      ? kind === 'returning' ? counters.returning
+        : kind === 'refund_return' ? counters.returned
+        : kind === 'failed_delivery' ? counters.rts
+        : kind === 'cancelled' ? counters.cancelled
+        : counters.total
       : cachedTotal > 0
         ? cachedTotal
         : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
@@ -10805,8 +10807,7 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       .filter(Boolean);
 
     const counts: Record<string, number> = {};
-    const counters = { ...EMPTY_CANCEL_RETURN_COUNTERS };
-    if (!skipCounts) {
+    if (!skipCounts && !scopedCancelReturns) {
       const tabCounts = await countOrdersByTabsFromStore({
         shopId: opts?.shopId,
         shopIds: opts?.shopIds,
@@ -10837,7 +10838,7 @@ export async function queryOrdersPageFromStore(opts?: OrdersPageQuery): Promise<
       "[MongoDB] queryOrdersPageFromStore FATAL:",
       err?.message || err,
     );
-    if (isExternalOrdersTab) throw err;
+    if (isExternalOrdersTab || requestedTab === 'cancel_returns') throw err;
     return empty;
   }
 }

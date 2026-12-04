@@ -28,6 +28,36 @@ import * as scheduler from "../modules/shopee-sync/scheduler.js";
 import { findOrderRecord, resolveOrdersFromRequest } from "../modules/orders/lookupService.js";
 import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCancelAlert.ts";
 
+import { buildCancelReturnCarrierFilter } from "../src/utils/shippingCarrier.ts";
+
+function matchesCarrierQuery(doc, filter) {
+  return Object.entries(filter).every(([path, condition]) => {
+    if (path === '$and') return condition.every((part) => matchesCarrierQuery(doc, part));
+    if (path === '$or') return condition.some((part) => matchesCarrierQuery(doc, part));
+    if (path === '$nor') return !condition.some((part) => matchesCarrierQuery(doc, part));
+    const value = path.split('.').reduce((parent, field) => parent?.[field], doc);
+    return typeof value === 'string' && condition.$regex.test(value);
+  });
+}
+
+test('bộ lọc hủy/hoàn xếp đúng GHN, Viettel và không trùng nhóm Khác', () => {
+  const groups = ['ghn', 'viettel', 'instant', 'spx', 'other'];
+  for (const [doc, expected] of [
+    [{ shipping_carrier: 'Giao Hàng Nhanh' }, 'ghn'],
+    [{ data: { package_list: [{ tracking_number: 'GYTEST01' }] } }, 'ghn'],
+    [{ data: { return_tracking_no: 'GYTEST02' } }, 'ghn'],
+    [{ data: { carrier: 'Viettel Post' } }, 'viettel'],
+    [{ checkoutShippingCarrier: 'VTP' }, 'viettel'],
+    [{ shipping_carrier: 'SPX Express' }, 'spx'],
+    [{ shipping_carrier: 'SPX Express', shipping_type: 'Hỏa tốc' }, 'instant'],
+    [{ shipping_carrier: 'J&T Express' }, 'other'],
+    [{ channel: 'shopee' }, 'other'],
+  ]) {
+    assert.deepEqual(groups.filter((group) => matchesCarrierQuery(doc, buildCancelReturnCarrierFilter(group))), [expected]);
+  }
+  assert.equal(buildCancelReturnCarrierFilter('all'), null);
+});
+
 // Mô phỏng trạng thái sàn cập nhật chậm sau xác nhận/in, không đụng dữ liệu thật.
 test("đơn đã xác nhận hoặc in chỉ thuộc tab đã xử lý khi sàn còn chờ lấy hàng", () => {
   for (const raw of ["READY_TO_SHIP", "RETRY_SHIP", "PROCESSED"]) {

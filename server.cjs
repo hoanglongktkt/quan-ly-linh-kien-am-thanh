@@ -83656,6 +83656,52 @@ function enrichOrdersFromCatalog(orders, catalogProducts = []) {
 }
 
 // src/utils/shippingCarrier.ts
+var CANCEL_RETURN_CARRIER_RULES = [
+  ["instant", /instant|h(?:o[ảa]|[ỏo]a)\s*t[ốo]c|grab\s*express|\bgrab\b|ahamove|be\s*delivery|green\s*sm/i],
+  ["ghn", /giao\s*h[àa]ng\s*nhanh|\bghn\b|\bgy[a-z0-9]{6,}\b/i],
+  ["viettel", /viet\s*tel|\bvtp\b/i],
+  ["spx", /spx|shopee\s*(?:express|xpress)|standard\s*express/i]
+];
+var CANCEL_RETURN_CARRIER_FIELDS = [
+  "shipping_carrier",
+  "shippingCarrier",
+  "checkout_shipping_carrier",
+  "checkoutShippingCarrier",
+  "carrier",
+  "logistics_channel_name",
+  "logisticsChannelName",
+  "shipping_type",
+  "shippingType",
+  "tracking_no",
+  "trackingNumber",
+  "shopee_tracking_number",
+  "return_tracking_no",
+  "returnTrackingNumber",
+  ...["package_list", "packageList"].flatMap((list) => [
+    "shipping_carrier",
+    "shippingCarrier",
+    "checkout_shipping_carrier",
+    "checkoutShippingCarrier",
+    "tracking_number",
+    "tracking_no",
+    "trackingNumber"
+  ].map((field) => `${list}.0.${field}`))
+];
+function buildCancelReturnCarrierFilter(carrier) {
+  if (!carrier || carrier === "all") return null;
+  const rules = CANCEL_RETURN_CARRIER_RULES.map(([key, pattern]) => ({
+    key,
+    match: { $or: CANCEL_RETURN_CARRIER_FIELDS.flatMap((field) => [
+      { [field]: { $regex: pattern } },
+      { [`data.${field}`]: { $regex: pattern } }
+    ]) }
+  }));
+  if (carrier === "other") return { $nor: rules.map(({ match: match3 }) => match3) };
+  const index = rules.findIndex(({ key }) => key === carrier);
+  if (index < 0) return { shipping_carrier: carrier };
+  const { match: match2 } = rules[index];
+  return index === 0 ? match2 : { $and: [match2, { $nor: rules.slice(0, index).map((rule) => rule.match) }] };
+}
 function stripDiacritics(value) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 }
@@ -93163,31 +93209,8 @@ async function queryOrdersPageFromStore(opts) {
         `[MongoDB] queryOrdersPageFromStore unknown tab=${requestedTab} \u2014 kh\xF4ng count to\xE0n DB`
       );
     }
-    let carrierFilter = null;
-    if (!search && isCancelReturnsTab && opts?.carrier && opts.carrier !== "all") {
-      const carrierKey = String(opts.carrier).trim().toLowerCase();
-      const carrierFields = [
-        "shipping_carrier",
-        "checkout_shipping_carrier",
-        "logistics_channel_name",
-        "data.shipping_carrier",
-        "data.checkout_shipping_carrier",
-        "data.logistics_channel_name",
-        "tracking_no",
-        "trackingNumber",
-        "data.tracking_no",
-        "data.trackingNumber"
-      ];
-      const text2 = (pattern) => ({ $or: carrierFields.map((field) => ({ [field]: { $regex: pattern } })) });
-      const instant = text2(/instant|hoa toc|grab|ahamove|bedelivery|green\s*sm/i);
-      const ghn = text2(/giao\s*hang\s*nhanh|giaohangnhanh|ghn|^gya/i);
-      const spx = text2(/spx|shopee\s*x?press|standard\s*express|^spx/i);
-      if (carrierKey === "instant") carrierFilter = instant;
-      else if (carrierKey === "ghn") carrierFilter = { $and: [ghn, { $nor: [instant] }] };
-      else if (carrierKey === "spx") carrierFilter = { $and: [spx, { $nor: [instant, ghn] }] };
-      else if (carrierKey === "other") carrierFilter = { $nor: [instant, ghn, spx] };
-      else carrierFilter = { shipping_carrier: carrierKey };
-    }
+    const scopedCancelReturns = isCancelReturnsTab && !search;
+    const carrierFilter = scopedCancelReturns ? buildCancelReturnCarrierFilter(String(opts?.carrier || "").trim().toLowerCase()) : null;
     const printStatus = String(opts?.printStatus || "").trim().toLowerCase();
     let printFilter = null;
     if (printStatus === "printed" || printStatus === "da-in" || printStatus === "true") {
@@ -93244,7 +93267,7 @@ async function queryOrdersPageFromStore(opts) {
         "[MongoDB] queryOrdersPageFromStore find failed:",
         findErr?.message || findErr
       );
-      if (isExternalOrdersTab) throw findErr;
+      if (isExternalOrdersTab || scopedCancelReturns) throw findErr;
       return { ...empty, page, pageSize };
     }
     const cachedTotal = search || carrierFilter || printFilter ? 0 : peekCachedTabTotal(
@@ -93257,14 +93280,31 @@ async function queryOrdersPageFromStore(opts) {
       requestedTab,
       kind
     );
-    const total = carrierFilter ? Number(await OrderModel.countDocuments(listFilter).maxTimeMS(4e3)) || 0 : cachedTotal > 0 ? cachedTotal : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
+    const counters = { ...EMPTY_CANCEL_RETURN_COUNTERS };
+    if (scopedCancelReturns) {
+      const [row] = await OrderModel.aggregate([
+        { $match: mergeOrdersListFilters(firstMatch, orderCancelReturnKindFilter(), carrierFilter, printFilter) },
+        { $facet: {
+          total: [{ $count: "n" }],
+          returned: facetAnd(orderCancelReturnKindFilter("refund_return")),
+          cancelled: facetAnd(orderCancelReturnKindFilter("cancelled")),
+          rts: facetAnd(orderCancelReturnKindFilter("failed_delivery")),
+          returning: facetAnd(orderCancelReturnKindFilter("returning"))
+        } }
+      ]).option({ maxTimeMS: 4e3 });
+      counters.total = facetN(row, "total");
+      counters.returned = facetN(row, "returned");
+      counters.cancelled = facetN(row, "cancelled");
+      counters.rts = facetN(row, "rts");
+      counters.returning = facetN(row, "returning");
+    }
+    const total = scopedCancelReturns ? kind === "returning" ? counters.returning : kind === "refund_return" ? counters.returned : kind === "failed_delivery" ? counters.rts : kind === "cancelled" ? counters.cancelled : counters.total : cachedTotal > 0 ? cachedTotal : (page - 1) * pageSize + docs.length + (docs.length === pageSize ? 1 : 0);
     console.log(
       `[MongoDB] queryOrdersPageFromStore tab=${requestedTab || "(none)"} rows=${docs.length} total=${total}`
     );
     const rows = docs.map((doc) => hydrateOrderFromMongoDoc(doc)).filter(Boolean);
     const counts = {};
-    const counters = { ...EMPTY_CANCEL_RETURN_COUNTERS };
-    if (!skipCounts) {
+    if (!skipCounts && !scopedCancelReturns) {
       const tabCounts = await countOrdersByTabsFromStore({
         shopId: opts?.shopId,
         shopIds: opts?.shopIds,
@@ -93294,7 +93334,7 @@ async function queryOrdersPageFromStore(opts) {
       "[MongoDB] queryOrdersPageFromStore FATAL:",
       err?.message || err
     );
-    if (isExternalOrdersTab) throw err;
+    if (isExternalOrdersTab || requestedTab === "cancel_returns") throw err;
     return empty;
   }
 }
