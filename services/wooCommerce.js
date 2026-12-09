@@ -811,6 +811,15 @@ async function findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sk
 }
 
 /**
+ * Normalize image URL (if transformImageUrl is provided, e.g., proxy with .jpg extension).
+ */
+function resolveWooImageSrc(rawUrl, transformImageUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(clean)) return "";
+  return typeof transformImageUrl === "function" ? transformImageUrl(clean) : clean;
+}
+
+/**
  * Create or update a product (simple or variable with all variations) on WooCommerce.
  */
 export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
@@ -821,6 +830,7 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const auth = buildWooAuthHeader(consumerKey, consumerSecret);
   const pricingConfig = opts.pricingConfig || {};
   const includeImages = opts.includeImages !== false;
+  const transformImageUrl = opts.transformImageUrl;
   const categoryIds = Array.isArray(opts.categoryIds) ? opts.categoryIds : [];
   const children = Array.isArray(product?.children) && product.children.length > 0
     ? product.children
@@ -838,7 +848,10 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       .map((u) => (typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()))
       .filter((u) => /^https?:\/\//i.test(u));
     const uniqueUrls = [...new Set(rawUrls)].slice(0, 8);
-    uniqueUrls.forEach((src, position) => images.push({ src, position }));
+    uniqueUrls.forEach((src, position) => {
+      const mapped = resolveWooImageSrc(src, transformImageUrl);
+      if (mapped) images.push({ src: mapped, position });
+    });
   }
 
   const basePayload = {
@@ -935,9 +948,9 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       name,
       option: normalizedPerChild[idx][tIdx],
     }));
-    const childImage = includeImages && /^https?:\/\//i.test(String(child?.imageUrl || child?.avatarUrl || ""))
-      ? { src: String(child.imageUrl || child.avatarUrl).trim() }
-      : undefined;
+    const childRawImg = String(child?.imageUrl || child?.avatarUrl || "").trim();
+    const childMappedImg = includeImages ? resolveWooImageSrc(childRawImg, transformImageUrl) : "";
+    const childImage = childMappedImg ? { src: childMappedImg } : undefined;
 
     const varPayload = {
       ...(child?.sku ? { sku: String(child.sku).trim() } : {}),

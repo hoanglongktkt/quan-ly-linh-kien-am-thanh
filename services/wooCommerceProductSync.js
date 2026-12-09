@@ -55,6 +55,7 @@ export function buildProductWooSyncHash(product, pricingConfig) {
  */
 export function createWooCommerceProductSync(deps) {
   let activeJob = null;
+  let cancelRequested = false;
 
   function pickConnectedWooShop(shopId) {
     const settings = deps.loadChannelSettings();
@@ -74,6 +75,15 @@ export function createWooCommerceProductSync(deps) {
       return { running: false, phase: "idle", total: 0, processed: 0, succeeded: 0, failed: 0, errors: [] };
     }
     return { ...activeJob };
+  }
+
+  function stopFullSync() {
+    if (!activeJob || !activeJob.running) {
+      return { success: true, stopped: false, status: getStatus(), message: "Không có tiến trình đồng bộ nào đang chạy." };
+    }
+    cancelRequested = true;
+    activeJob.message = "Đang dừng tiến trình đồng bộ...";
+    return { success: true, stopped: true, status: getStatus(), message: "Đã gửi lệnh dừng đồng bộ." };
   }
 
   async function draftOldProducts(opts = {}) {
@@ -108,6 +118,7 @@ export function createWooCommerceProductSync(deps) {
       return true;
     });
 
+    cancelRequested = false;
     activeJob = {
       running: true,
       phase: "starting",
@@ -124,7 +135,7 @@ export function createWooCommerceProductSync(deps) {
     };
 
     setImmediate(() => {
-      void runFullSyncJob(shop, pricingConfig, candidates, forceResync).catch((err) => {
+      void runFullSyncJob(shop, pricingConfig, candidates, forceResync, opts.transformImageUrl).catch((err) => {
         if (activeJob) {
           activeJob.running = false;
           activeJob.phase = "error";
@@ -137,7 +148,7 @@ export function createWooCommerceProductSync(deps) {
     return { success: true, started: true, status: getStatus() };
   }
 
-  async function runFullSyncJob(shop, pricingConfig, candidates, forceResync) {
+  async function runFullSyncJob(shop, pricingConfig, candidates, forceResync, transformImageUrl) {
     try {
       activeJob.phase = "category";
       activeJob.message = `Kiểm tra danh mục "${pricingConfig.defaultCategoryName}" trên WooCommerce...`;
@@ -149,6 +160,16 @@ export function createWooCommerceProductSync(deps) {
       const dirtyRows = [];
 
       for (let i = 0; i < candidates.length; i++) {
+        if (cancelRequested) {
+          if (dirtyRows.length > 0) {
+            await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+          }
+          activeJob.running = false;
+          activeJob.phase = "stopped";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = `Đã dừng ở ${activeJob.processed}/${candidates.length} (OK: ${activeJob.succeeded}, Lỗi: ${activeJob.failed}).`;
+          return;
+        }
         const product = candidates[i];
         activeJob.message = `Đang đẩy (${i + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
 
@@ -167,6 +188,7 @@ export function createWooCommerceProductSync(deps) {
             pricingConfig,
             categoryIds,
             includeImages: true,
+            transformImageUrl,
           });
 
           if (res.success && res.wooId) {
@@ -277,6 +299,7 @@ export function createWooCommerceProductSync(deps) {
 
   return {
     getStatus,
+    stopFullSync,
     draftOldProducts,
     startFullSync,
     syncChangedStockPrices,

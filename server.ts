@@ -25980,6 +25980,51 @@ async function startServer() {
   });
   wooProductSyncRef = wooProductSync;
 
+  // Proxy ảnh Shopee sang URL có đuôi .jpg để WordPress/WooCommerce chấp nhận & tải được ảnh
+  app.get("/api/public/woo-image/:fileName", async (req: any, res: any) => {
+    try {
+      const encoded = String(req.query?.u || "").trim();
+      if (!encoded) return res.status(400).send("missing u");
+      const targetUrl = Buffer.from(encoded, "base64url").toString("utf8");
+      if (!/^https:\/\/cf\.shopee\.vn\/file\/|^https:\/\/down-vn\.img\.susercontent\.com\/|^https:\/\/[a-z0-9.-]+\.susercontent\.com\//i.test(targetUrl)) {
+        return res.status(403).send("forbidden image host");
+      }
+      const upstream = await fetch(targetUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Accept: "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+          Referer: "https://shopee.vn/",
+        },
+      });
+      if (!upstream.ok) {
+        return res.status(upstream.status).send("upstream error");
+      }
+      const rawCt = String(upstream.headers.get("content-type") || "image/jpeg").toLowerCase();
+      const ct = rawCt.startsWith("image/") ? rawCt : "image/jpeg";
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader("Content-Type", ct);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.status(200).send(buf);
+    } catch {
+      return res.status(502).send("image proxy error");
+    }
+  });
+
+  const buildWooProxyImageUrl = (req: any) => {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").trim();
+    const proto = String(req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim();
+    const origin = host ? `${proto}://${host}` : APP_BASE_URL;
+    return (rawUrl: string) => {
+      const clean = String(rawUrl || "").trim();
+      if (!clean) return "";
+      if (/^https:\/\/cf\.shopee\.vn\/file\/|^https:\/\/[a-z0-9.-]+\.susercontent\.com\//i.test(clean)) {
+        const token = Buffer.from(clean, "utf8").toString("base64url");
+        return `${origin.replace(/\/$/, "")}/api/public/woo-image/shopee.jpg?u=${token}`;
+      }
+      return clean;
+    };
+  };
+
   app.post("/api/woocommerce/products/draft-all", authMiddleware, async (req: any, res: any) => {
     try {
       const result = await wooProductSync.draftOldProducts({ shopId: req.body?.shopId });
@@ -25996,11 +26041,16 @@ async function startServer() {
         forceResync: Boolean(req.body?.forceResync),
         onlyShopee: req.body?.onlyShopee !== false,
         pricingConfig: req.body?.pricingConfig,
+        transformImageUrl: buildWooProxyImageUrl(req),
       });
       return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || "Lỗi khởi chạy đồng bộ WooCommerce" });
     }
+  });
+
+  app.post("/api/woocommerce/products/stop-sync", authMiddleware, (_req: any, res: any) => {
+    return res.status(200).json(wooProductSync.stopFullSync());
   });
 
   app.get("/api/woocommerce/products/sync-status", authMiddleware, (_req: any, res: any) => {

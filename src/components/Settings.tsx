@@ -679,6 +679,25 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
     }
   };
 
+  const handleStopWooFullSync = async () => {
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await apiFetch('/api/woocommerce/products/stop-sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+      });
+      const data = await parseJsonResponse<any>(res);
+      if (data?.status) {
+        setWooSyncJob(data.status);
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi khi gửi lệnh dừng.');
+    }
+  };
+
   const handleShopeeOAuth = async (shop: ConnectedShop) => {
     const targetId = String(shop.shopId || '').trim();
     if (!targetId) {
@@ -1396,6 +1415,15 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                   >
                     Đồng bộ lại từ đầu (Full)
                   </button>
+                  {wooSyncJob?.running && (
+                    <button
+                      type="button"
+                      onClick={handleStopWooFullSync}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition-all cursor-pointer"
+                    >
+                      Dừng đồng bộ
+                    </button>
+                  )}
                 </div>
 
                 {wooSyncJob && (
