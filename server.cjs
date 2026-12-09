@@ -131507,6 +131507,13 @@ async function createProduct(req, res) {
   };
   if (hasVariants) product.children = variants;
   await deps11.upsertProductsToStoreAsync([product]);
+  if (body.includeInventory === false) {
+    return res.status(201).json({
+      success: true,
+      ...product,
+      product
+    });
+  }
   const cache = await deps11.loadLocalInventoryCache();
   return res.status(201).json({
     success: true,

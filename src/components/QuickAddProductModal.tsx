@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Layers, Loader2, Plus, X } from 'lucide-react';
 import { Product } from '../types';
@@ -58,6 +58,7 @@ export default function QuickAddProductModal({
   const [hasVariants, setHasVariants] = useState(false);
   const [variantRows, setVariantRows] = useState<VariantRow[]>([]);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -82,6 +83,8 @@ export default function QuickAddProductModal({
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
+
     const name = title.trim();
     const code = sku.trim();
     if (!name || !code) {
@@ -105,6 +108,7 @@ export default function QuickAddProductModal({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     setError('');
     try {
@@ -122,6 +126,7 @@ export default function QuickAddProductModal({
           importPrice,
           unit: unit.trim() || 'cái',
           stock: 0,
+          includeInventory: false,
           channels: [],
           category: 'Chưa phân loại',
           status: 'active',
@@ -148,6 +153,7 @@ export default function QuickAddProductModal({
     } catch {
       setError('Lỗi kết nối máy chủ.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

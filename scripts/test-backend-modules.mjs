@@ -27,6 +27,7 @@ import * as oldScheduler from "../cron/index.js";
 import * as scheduler from "../modules/shopee-sync/scheduler.js";
 import { findOrderRecord, resolveOrdersFromRequest } from "../modules/orders/lookupService.js";
 import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCancelAlert.ts";
+import { createProduct, initProductsController } from "../controllers/productsController.js";
 
 import { buildCancelReturnCarrierFilter } from "../src/utils/shippingCarrier.ts";
 
@@ -202,6 +203,49 @@ test("webhook ACK trước Mongo, enqueue, lỗi queue và HMAC giữ hành vi c
   failQueue = true;
   assert.equal((await fetch(url, { method: "POST", body })).status, 200);
   await waitUntil(() => overflow === 1);
+});
+
+test("createProduct bỏ qua đọc inventory khi được yêu cầu nhưng giữ tương thích mặc định", async () => {
+  let upsertCalls = 0;
+  let cacheCalls = 0;
+  initProductsController({
+    searchProductsFromStore: async () => [],
+    upsertProductsToStoreAsync: async () => { upsertCalls += 1; },
+    loadLocalInventoryCache: async () => {
+      cacheCalls += 1;
+      return { products: [{ id: "cached-1" }], listings: [], updatedAt: "cached-at" };
+    },
+  });
+
+  const invoke = async (body) => {
+    const result = {};
+    const res = {
+      status(code) { result.status = code; return this; },
+      json(payload) { result.body = payload; return payload; },
+    };
+    await createProduct({ body }, res);
+    return result;
+  };
+
+  const fast = await invoke({ title: "Mic nhanh", sku: "FAST-1", includeInventory: false });
+  assert.equal(fast.status, 201);
+  assert.equal(fast.body.success, true);
+  assert.equal(fast.body.product.sku, "FAST-1");
+  assert.equal("localInventory" in fast.body, false);
+  assert.equal("cacheUpdatedAt" in fast.body, false);
+  assert.equal(cacheCalls, 0);
+  assert.equal(upsertCalls, 1);
+
+  const legacy = await invoke({ title: "Mic cũ", sku: "LEGACY-1" });
+  assert.equal(legacy.status, 201);
+  assert.equal(legacy.body.localInventory[0].id, "cached-1");
+  assert.equal(legacy.body.cacheUpdatedAt, "cached-at");
+  assert.equal(cacheCalls, 1);
+
+  const stringFlag = await invoke({ title: "Mic chuỗi", sku: "STRING-1", includeInventory: "false" });
+  assert.equal(stringFlag.status, 201);
+  assert.equal(stringFlag.body.localInventory[0].id, "cached-1");
+  assert.equal(cacheCalls, 2);
 });
 
 test('controller accepts a fresh-at-arrival queued push after 20 minutes, but rejects an old direct push', async () => {

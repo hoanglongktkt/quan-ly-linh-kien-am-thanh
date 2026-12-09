@@ -743,6 +743,14 @@ export async function createProduct(req, res) {
   if (hasVariants) product.children = variants;
   // Thêm một dòng bằng upsert, không đọc-rồi-ghi đè toàn bộ Kho gốc.
   await deps.upsertProductsToStoreAsync([product]);
+  if (body.includeInventory === false) {
+    // Luồng thêm nhanh chỉ cần sản phẩm vừa ghi; tránh đọc lại toàn bộ kho và danh sách sàn.
+    return res.status(201).json({
+      success: true,
+      ...product,
+      product,
+    });
+  }
   const cache = await deps.loadLocalInventoryCache();
   // b+c) Trả product + inventory từ Local Cache để UI hiển thị ngay, không reload trang tổng.
   return res.status(201).json({
