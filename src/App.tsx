@@ -3244,7 +3244,7 @@ export default function App() {
       )}
 
       {/* Main Content Area — md:ml-64 tránh bị sidebar fixed đè lên */}
-      <main className={`md:flex-1 min-w-0 w-full ${desktopSidebarPinned ? 'md:ml-64' : 'md:ml-16'} md:transition-[margin-left] md:duration-200 ${activeTab === 'orders' && !focusScanner ? 'max-md:bg-[#F1F5F9]' : ''}`}>
+      <main className={`md:flex-1 min-w-0 w-full ${desktopSidebarExpanded ? 'md:ml-64' : 'md:ml-16'} md:transition-[margin-left] md:duration-200 ${activeTab === 'orders' && !focusScanner ? 'max-md:bg-[#F1F5F9]' : ''}`}>
         {/* Header toolbar */}
         <header className={`bg-white border-b border-gray-100 shadow-xs shrink-0 ${focusScanner ? 'max-md:hidden' : 'max-md:flex'} ${hideDesktopOrdersHeader ? 'md:hidden' : 'md:flex'} ${activeTab === 'orders' ? 'max-md:border-slate-900 max-md:bg-slate-900' : ''}`}>
           <div className="app-main-container w-full px-4 md:px-6 py-3 md:py-4 flex items-center justify-between gap-3">
