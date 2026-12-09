@@ -186,6 +186,27 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
 
   const [isTestingLogistics, setIsTestingLogistics] = useState<'ghn' | 'spx' | null>(null);
 
+  // WooCommerce Product Sync Config & Job States
+  const [wooSyncConfig, setWooSyncConfig] = useState(() => ({
+    discountPercent: settings.wooSyncConfig?.discountPercent ?? 25,
+    roundUnit: settings.wooSyncConfig?.roundUnit ?? 1000,
+    showStrikePrice: settings.wooSyncConfig?.showStrikePrice !== false,
+    defaultCategoryName: settings.wooSyncConfig?.defaultCategoryName || 'Tất cả sản phẩm',
+    autoSyncEnabled: settings.wooSyncConfig?.autoSyncEnabled !== false,
+  }));
+  const [wooSyncJob, setWooSyncJob] = useState<{
+    running: boolean;
+    phase?: string;
+    total?: number;
+    processed?: number;
+    succeeded?: number;
+    failed?: number;
+    message?: string;
+    errors?: Array<{ sku?: string; title?: string; message?: string }>;
+  } | null>(null);
+  const [isDraftingWoo, setIsDraftingWoo] = useState(false);
+  const [isSavingWooConfig, setIsSavingWooConfig] = useState(false);
+
   // Gemini AI config
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiConfigured, setGeminiConfigured] = useState(false);
@@ -545,6 +566,103 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
       const updatedShops = shops.filter(s => s.id !== id);
       const ok = await onUpdateSettings({ ...settings, shops: updatedShops });
       if (!ok) alert('Xóa gian hàng thất bại — dữ liệu chưa được cập nhật trên máy chủ.');
+    }
+  };
+
+  useEffect(() => {
+    setWooSyncConfig({
+      discountPercent: settings.wooSyncConfig?.discountPercent ?? 25,
+      roundUnit: settings.wooSyncConfig?.roundUnit ?? 1000,
+      showStrikePrice: settings.wooSyncConfig?.showStrikePrice !== false,
+      defaultCategoryName: settings.wooSyncConfig?.defaultCategoryName || 'Tất cả sản phẩm',
+      autoSyncEnabled: settings.wooSyncConfig?.autoSyncEnabled !== false,
+    });
+  }, [settings.wooSyncConfig]);
+
+  useEffect(() => {
+    if (!wooSyncJob?.running) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch('/api/woocommerce/products/sync-status');
+        const data = await parseJsonResponse<any>(res);
+        if (data?.success) {
+          setWooSyncJob(data);
+        }
+      } catch {
+        /* ignore polling error */
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [wooSyncJob?.running]);
+
+  const handleSaveWooSyncConfig = async () => {
+    setIsSavingWooConfig(true);
+    try {
+      const ok = await onUpdateSettings({
+        ...settings,
+        wooSyncConfig: {
+          discountPercent: Math.min(99, Math.max(0, Number(wooSyncConfig.discountPercent) || 0)),
+          roundUnit: Math.max(1, Number(wooSyncConfig.roundUnit) || 1000),
+          showStrikePrice: Boolean(wooSyncConfig.showStrikePrice),
+          defaultCategoryName: wooSyncConfig.defaultCategoryName.trim() || 'Tất cả sản phẩm',
+          autoSyncEnabled: Boolean(wooSyncConfig.autoSyncEnabled),
+        },
+      });
+      if (ok) {
+        alert('Đã lưu cấu hình đồng bộ sản phẩm WooCommerce!');
+      } else {
+        alert('Lưu cấu hình thất bại, vui lòng thử lại.');
+      }
+    } finally {
+      setIsSavingWooConfig(false);
+    }
+  };
+
+  const handleDraftAllWooProducts = async () => {
+    if (
+      !confirm(
+        'Thao tác này sẽ chuyển TOÀN BỘ sản phẩm đang hiển thị (publish) trên WooCommerce về trạng thái Nháp (Draft). Bạn chắc chắn muốn thực hiện?',
+      )
+    ) {
+      return;
+    }
+    setIsDraftingWoo(true);
+    try {
+      const res = await apiFetch('/api/woocommerce/products/draft-all', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const data = await parseJsonResponse<any>(res);
+      alert(data?.message || (res.ok ? 'Đã đưa sản phẩm về Nháp.' : 'Đưa sản phẩm về Nháp thất bại.'));
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi kết nối khi đưa sản phẩm về Nháp.');
+    } finally {
+      setIsDraftingWoo(false);
+    }
+  };
+
+  const handleStartWooFullSync = async (forceResync: boolean) => {
+    if (
+      forceResync &&
+      !confirm(
+        'Đồng bộ lại toàn bộ từ đầu sẽ đẩy lại toàn bộ sản phẩm Shopee sang WooCommerce (kèm ảnh và biến thể). Quá trình chạy nền và có thể mất vài phút với >1.000 SKU. Tiếp tục?',
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/woocommerce/products/full-sync', {
+        method: 'POST',
+        body: JSON.stringify({ forceResync, pricingConfig: wooSyncConfig }),
+      });
+      const data = await parseJsonResponse<any>(res);
+      if (data?.status) {
+        setWooSyncJob(data.status);
+      } else if (!res.ok) {
+        alert(data?.message || 'Không thể bắt đầu đồng bộ WooCommerce.');
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi khởi chạy đồng bộ WooCommerce.');
     }
   };
 
@@ -1156,6 +1274,137 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {woocommerceShops.length > 0 && (
+              <div className="mt-4 pt-4 border-t border-indigo-100 space-y-3 bg-indigo-50/30 p-3.5 rounded-xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-900">
+                    Cấu hình & Đồng bộ Sản phẩm Shopee → WooCommerce
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSaveWooSyncConfig}
+                    disabled={isSavingWooConfig}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-60 cursor-pointer"
+                  >
+                    {isSavingWooConfig ? 'Đang lưu...' : 'Lưu cài đặt'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-semibold text-gray-600">Giảm giá web (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={wooSyncConfig.discountPercent}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, discountPercent: Number(e.target.value) }))
+                      }
+                      className="w-full mt-1 px-2.5 py-1.5 bg-white rounded-lg border border-indigo-200 text-xs font-semibold outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-gray-600">Làm tròn giá (VNĐ)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={100}
+                      value={wooSyncConfig.roundUnit}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, roundUnit: Number(e.target.value) }))
+                      }
+                      className="w-full mt-1 px-2.5 py-1.5 bg-white rounded-lg border border-indigo-200 text-xs font-semibold outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-gray-600">Danh mục mặc định</label>
+                    <input
+                      type="text"
+                      value={wooSyncConfig.defaultCategoryName}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, defaultCategoryName: e.target.value }))
+                      }
+                      className="w-full mt-1 px-2.5 py-1.5 bg-white rounded-lg border border-indigo-200 text-xs font-semibold outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-gray-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={wooSyncConfig.showStrikePrice}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, showStrikePrice: e.target.checked }))
+                      }
+                      className="rounded border-gray-300 text-indigo-600"
+                    />
+                    <span>Hiện giá gốc Shopee gạch ngang + giá giảm</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={wooSyncConfig.autoSyncEnabled}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, autoSyncEnabled: e.target.checked }))
+                      }
+                      className="rounded border-gray-300 text-indigo-600"
+                    />
+                    <span>Tự động đẩy giá/tồn sang Web khi sync Shopee</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleDraftAllWooProducts}
+                    disabled={isDraftingWoo || Boolean(wooSyncJob?.running)}
+                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    {isDraftingWoo ? 'Đang đưa về Nháp...' : 'Đưa toàn bộ SP Woo cũ về Nháp'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartWooFullSync(false)}
+                    disabled={Boolean(wooSyncJob?.running)}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    {wooSyncJob?.running ? 'Đang đồng bộ...' : 'Đẩy SP chưa liên kết lên Woo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartWooFullSync(true)}
+                    disabled={Boolean(wooSyncJob?.running)}
+                    className="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    Đồng bộ lại từ đầu (Full)
+                  </button>
+                </div>
+
+                {wooSyncJob && (
+                  <div className="p-2.5 bg-white rounded-lg border border-indigo-100 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between font-bold text-indigo-900">
+                      <span>{wooSyncJob.message || 'Đang xử lý...'}</span>
+                      <span>
+                        {wooSyncJob.processed ?? 0}/{wooSyncJob.total ?? 0} (OK: {wooSyncJob.succeeded ?? 0}, Lỗi:{' '}
+                        {wooSyncJob.failed ?? 0})
+                      </span>
+                    </div>
+                    {Array.isArray(wooSyncJob.errors) && wooSyncJob.errors.length > 0 && (
+                      <div className="text-rose-600 max-h-20 overflow-y-auto space-y-0.5 pt-1 border-t border-rose-50">
+                        {wooSyncJob.errors.slice(0, 5).map((e, i) => (
+                          <div key={i} className="truncate">
+                            • [{e.sku}] {e.message}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

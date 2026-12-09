@@ -21811,14 +21811,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports2, module2) {
     "use strict";
     module2.exports = etag;
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var Stats = require("fs").Stats;
     var toString3 = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash2 = crypto16.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash2 = crypto17.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash2 + '"';
     }
@@ -24711,11 +24711,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports2) {
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     exports2.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto16.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto17.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports2.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -24724,7 +24724,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto16.createHash("sha1").update(str).digest("hex");
+      return crypto17.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -25831,7 +25831,7 @@ var require_main = __commonJS({
     var fs27 = require("fs");
     var path27 = require("path");
     var os5 = require("os");
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -26075,7 +26075,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto16.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto17.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -48375,14 +48375,14 @@ var require_buffer_equal_constant_time = __commonJS({
 var require_jwa = __commonJS({
   "node_modules/jwa/index.js"(exports2, module2) {
     var Buffer5 = require_safe_buffer().Buffer;
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util4 = require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto16.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto17.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -48472,17 +48472,17 @@ var require_jwa = __commonJS({
       return function sign2(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac = crypto16.createHmac("sha" + bits, secret);
+        var hmac = crypto17.createHmac("sha" + bits, secret);
         var sig = (hmac.update(thing), hmac.digest("base64"));
         return fromBase64(sig);
       };
     }
     var bufferEqual;
-    var timingSafeEqual = "timingSafeEqual" in crypto16 ? function timingSafeEqual2(a, b) {
+    var timingSafeEqual = "timingSafeEqual" in crypto17 ? function timingSafeEqual2(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto16.timingSafeEqual(a, b);
+      return crypto17.timingSafeEqual(a, b);
     } : function timingSafeEqual2(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -48499,7 +48499,7 @@ var require_jwa = __commonJS({
       return function sign2(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto16.createSign("RSA-SHA" + bits);
+        var signer = crypto17.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig);
       };
@@ -48509,7 +48509,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto16.createVerify("RSA-SHA" + bits);
+        var verifier = crypto17.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -48518,11 +48518,11 @@ var require_jwa = __commonJS({
       return function sign2(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto16.createSign("RSA-SHA" + bits);
+        var signer = crypto17.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto16.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto16.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto17.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto17.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig);
       };
@@ -48532,12 +48532,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto16.createVerify("RSA-SHA" + bits);
+        var verifier = crypto17.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto16.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto16.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto17.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto17.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -61909,22 +61909,22 @@ var require_crypto2 = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NodeCrypto = void 0;
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto16.createHash("sha256").update(str).digest("base64");
+        return crypto17.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto16.randomBytes(count).toString("base64");
+        return crypto17.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto16.createVerify("RSA-SHA256");
+        const verifier = crypto17.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto16.createSign("RSA-SHA256");
+        const signer = crypto17.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -61942,7 +61942,7 @@ var require_crypto2 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto16.createHash("sha256").update(str).digest("hex");
+        return crypto17.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -61954,7 +61954,7 @@ var require_crypto2 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto16.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto17.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports2.NodeCrypto = NodeCrypto;
@@ -62645,10 +62645,10 @@ var require_oauth2client = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto16 = (0, crypto_1.createCrypto)();
-        const randomString = crypto16.randomBytesBase64(96);
+        const crypto17 = (0, crypto_1.createCrypto)();
+        const randomString = crypto17.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto16.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto17.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -63089,7 +63089,7 @@ var require_oauth2client = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt3, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto16 = (0, crypto_1.createCrypto)();
+        const crypto17 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -63102,7 +63102,7 @@ var require_oauth2client = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto16.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto17.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -63113,7 +63113,7 @@ var require_oauth2client = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto16.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto17.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -63130,7 +63130,7 @@ var require_oauth2client = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto16.verify(cert, signed, signature);
+        const verified = await crypto17.verify(cert, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt3);
         }
@@ -65700,14 +65700,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports2.AwsRequestSigner = AwsRequestSigner;
-    async function sign2(crypto16, key, msg) {
-      return await crypto16.signWithHmacSha256(key, msg);
+    async function sign2(crypto17, key, msg) {
+      return await crypto17.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto16, key, dateStamp, region, serviceName) {
-      const kDate = await sign2(crypto16, `AWS4${key}`, dateStamp);
-      const kRegion = await sign2(crypto16, kDate, region);
-      const kService = await sign2(crypto16, kRegion, serviceName);
-      const kSigning = await sign2(crypto16, kService, "aws4_request");
+    async function getSigningKey(crypto17, key, dateStamp, region, serviceName) {
+      const kDate = await sign2(crypto17, `AWS4${key}`, dateStamp);
+      const kRegion = await sign2(crypto17, kDate, region);
+      const kService = await sign2(crypto17, kRegion, serviceName);
+      const kSigning = await sign2(crypto17, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -66673,7 +66673,7 @@ var require_gdchclient = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GdchClient = exports2.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var fs27 = require("fs");
     var https3 = require("https");
     var oauth2client_1 = require_oauth2client();
@@ -66864,7 +66864,7 @@ var require_gdchclient = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto16.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto17.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -67725,24 +67725,24 @@ var require_googleauth = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto16 = (0, crypto_1.createCrypto)();
+        const crypto17 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign2 = await crypto16.sign(client.key, data);
+          const sign2 = await crypto17.sign(client.key, data);
           return sign2;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto16, creds.client_email, data, endpoint);
+        return this.signBlob(crypto17, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto16, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto17, emailOrUniqueId, data, endpoint) {
         const url2 = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url2.href,
           data: {
-            payload: crypto16.encodeBase64StringUtf8(data)
+            payload: crypto17.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -72374,7 +72374,7 @@ var require_form_data = __commonJS({
     var parseUrl2 = require("url").parse;
     var fs27 = require("fs");
     var Stream4 = require("stream").Stream;
-    var crypto16 = require("crypto");
+    var crypto17 = require("crypto");
     var mime = require_mime_types();
     var asynckit = require_asynckit();
     var setToStringTag = require_es_set_tostringtag();
@@ -72583,7 +72583,7 @@ var require_form_data = __commonJS({
       return Buffer.concat([dataBuffer, Buffer.from(this._lastBoundary())]);
     };
     FormData5.prototype._generateBoundary = function() {
-      this._boundary = "--------------------------" + crypto16.randomBytes(12).toString("hex");
+      this._boundary = "--------------------------" + crypto17.randomBytes(12).toString("hex");
     };
     FormData5.prototype.getLengthSync = function() {
       var knownLength = this._overheadLength + this._valueLength;
@@ -76716,14 +76716,19 @@ var init_client = __esm({
 // services/wooCommerce.js
 var wooCommerce_exports = {};
 __export(wooCommerce_exports, {
+  batchUpdateWooStockPrice: () => batchUpdateWooStockPrice,
   buildWooAuthHeader: () => buildWooAuthHeader,
+  computeWooPrices: () => computeWooPrices,
+  draftAllWooProducts: () => draftAllWooProducts,
+  ensureWooCategory: () => ensureWooCategory,
   fetchWooCommerceOrders: () => fetchWooCommerceOrders,
   mapWooOrderToInternal: () => mapWooOrderToInternal,
   publishProductToWooCommerce: () => publishProductToWooCommerce,
   resolveWooCredentials: () => resolveWooCredentials,
   testWooCommerceConnection: () => testWooCommerceConnection,
   updateWooOrderStatus: () => updateWooOrderStatus,
-  updateWooProductStockPrice: () => updateWooProductStockPrice
+  updateWooProductStockPrice: () => updateWooProductStockPrice,
+  upsertShopeeProductToWoo: () => upsertShopeeProductToWoo
 });
 function buildWooAuthHeader(consumerKey, consumerSecret) {
   return "Basic " + Buffer.from(`${consumerKey}:${consumerSecret}`).toString("base64");
@@ -77164,6 +77169,418 @@ async function testWooCommerceConnection(shopConfig) {
     version: data.version || "",
     message: `K\u1EBFt n\u1ED1i th\xE0nh c\xF4ng (WooCommerce ${data.version || "?"})`
   };
+}
+function computeWooPrices(shopeePrice, pricingConfig = {}) {
+  const rawBase = Math.max(0, Math.round(Number(shopeePrice) || 0));
+  const discountPercent = Math.min(99, Math.max(0, Number(pricingConfig.discountPercent ?? 25) || 0));
+  const roundUnit = Math.max(1, Math.round(Number(pricingConfig.roundUnit ?? 1e3) || 1e3));
+  const showStrikePrice = pricingConfig.showStrikePrice !== false;
+  if (rawBase <= 0) {
+    return { regularPrice: "0", salePrice: "" };
+  }
+  if (discountPercent <= 0) {
+    return { regularPrice: String(rawBase), salePrice: "" };
+  }
+  const rawDiscounted = rawBase * (1 - discountPercent / 100);
+  let discounted = Math.round(rawDiscounted / roundUnit) * roundUnit;
+  if (discounted <= 0 && rawBase > 0) {
+    discounted = Math.max(1, Math.round(rawDiscounted));
+  }
+  if (discounted >= rawBase) {
+    discounted = Math.max(1, Math.round(rawDiscounted));
+  }
+  if (!showStrikePrice) {
+    return { regularPrice: String(discounted), salePrice: "" };
+  }
+  return {
+    regularPrice: String(rawBase),
+    salePrice: discounted < rawBase ? String(discounted) : ""
+  };
+}
+function buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret, params = {}) {
+  const baseUrl = buildWooUrl(wooUrl, endpoint, params);
+  return `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}consumer_key=${encodeURIComponent(consumerKey)}&consumer_secret=${encodeURIComponent(consumerSecret)}`;
+}
+async function ensureWooCategory(shopConfig, categoryName = "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m") {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    throw new Error("Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce");
+  }
+  const targetName = String(categoryName || "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m").trim() || "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m";
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const searchUrl = buildAuthWooUrl(wooUrl, "products/categories", consumerKey, consumerSecret, {
+    search: targetName,
+    per_page: 50
+  });
+  const searchRes = await wooFetch(searchUrl, { method: "GET", headers: { Authorization: auth } }, 2e4);
+  if (searchRes.ok && Array.isArray(searchRes.data)) {
+    const exact = searchRes.data.find(
+      (c) => String(c?.name || "").trim().toLowerCase() === targetName.toLowerCase()
+    );
+    if (exact?.id) return Number(exact.id);
+  }
+  const createUrl = buildAuthWooUrl(wooUrl, "products/categories", consumerKey, consumerSecret);
+  const createRes = await wooFetch(
+    createUrl,
+    {
+      method: "POST",
+      headers: { Authorization: auth },
+      body: JSON.stringify({ name: targetName })
+    },
+    2e4
+  );
+  if (createRes.ok && createRes.data?.id) {
+    return Number(createRes.data.id);
+  }
+  if (createRes.data?.data?.resource_id) {
+    return Number(createRes.data.data.resource_id);
+  }
+  throw new Error(createRes.data?.message || `Kh\xF4ng t\u1EA1o \u0111\u01B0\u1EE3c danh m\u1EE5c "${targetName}" tr\xEAn WooCommerce`);
+}
+async function draftAllWooProducts(shopConfig, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, updatedCount: 0, message: "Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const perPage = Math.min(100, Math.max(10, Number(opts.perPage || 50)));
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+  let updatedCount = 0;
+  let pageGuard = 0;
+  const maxPages = 200;
+  while (pageGuard < maxPages) {
+    pageGuard++;
+    const listUrl = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+      status: "publish",
+      per_page: perPage,
+      page: 1,
+      _fields: "id,status"
+    });
+    const listRes = await wooFetch(listUrl, { method: "GET", headers: { Authorization: auth } }, 25e3);
+    if (!listRes.ok || !Array.isArray(listRes.data)) {
+      const errMsg = listRes.data?.message || listRes.data?.code || `HTTP ${listRes.status}`;
+      return {
+        success: false,
+        updatedCount,
+        message: `L\u1ED7i l\u1EA5y danh s\xE1ch s\u1EA3n ph\u1EA9m WooCommerce: ${errMsg}`
+      };
+    }
+    if (listRes.data.length === 0) break;
+    const batchUrl = buildAuthWooUrl(wooUrl, "products/batch", consumerKey, consumerSecret);
+    const batchPayload = {
+      update: listRes.data.map((p) => ({ id: p.id, status: "draft" }))
+    };
+    const batchRes = await wooFetch(
+      batchUrl,
+      {
+        method: "POST",
+        headers: { Authorization: auth },
+        body: JSON.stringify(batchPayload)
+      },
+      3e4
+    );
+    if (!batchRes.ok) {
+      const errMsg = batchRes.data?.message || batchRes.data?.code || `HTTP ${batchRes.status}`;
+      return {
+        success: false,
+        updatedCount,
+        message: `L\u1ED7i \u0111\u01B0a s\u1EA3n ph\u1EA9m v\u1EC1 Nh\xE1p: ${errMsg}`
+      };
+    }
+    const updatedArr = Array.isArray(batchRes.data?.update) ? batchRes.data.update : listRes.data;
+    updatedCount += updatedArr.length;
+    onProgress?.({ updatedCount, batchSize: updatedArr.length });
+  }
+  return {
+    success: true,
+    updatedCount,
+    message: updatedCount > 0 ? `\u0110\xE3 \u0111\u01B0a ${updatedCount} s\u1EA3n ph\u1EA9m c\u0169 tr\xEAn WooCommerce v\u1EC1 Nh\xE1p.` : "Kh\xF4ng c\xF2n s\u1EA3n ph\u1EA9m \u0111ang hi\u1EC3n th\u1ECB (publish) n\xE0o tr\xEAn WooCommerce."
+  };
+}
+function buildWooVariantAttributes(children) {
+  const splitValues = children.map((c) => {
+    if (Array.isArray(c.tierLabels) && c.tierLabels.length > 0) {
+      return c.tierLabels.map((v) => String(v || "").trim()).filter(Boolean);
+    }
+    const raw = String(c.modelName || c.title || c.sku || "").trim();
+    if (!raw) return ["M\u1EB7c \u0111\u1ECBnh"];
+    const parts = raw.split(/\s*[-,|/]\s*/).map((s2) => s2.trim()).filter(Boolean);
+    return parts.length > 0 ? parts.slice(0, 2) : [raw];
+  });
+  const maxTiers = Math.max(1, ...splitValues.map((arr) => arr.length));
+  const tierNames = maxTiers === 1 ? ["Ph\xE2n lo\u1EA1i"] : Array.from({ length: maxTiers }, (_, i2) => `Ph\xE2n lo\u1EA1i ${i2 + 1}`);
+  const optionSets = Array.from({ length: maxTiers }, () => /* @__PURE__ */ new Set());
+  const normalizedPerChild = splitValues.map((arr) => {
+    const padded = [...arr];
+    while (padded.length < maxTiers) padded.push("M\u1EB7c \u0111\u1ECBnh");
+    padded.forEach((val, idx) => optionSets[idx].add(val));
+    return padded;
+  });
+  const attributes = tierNames.map((name, idx) => ({
+    name,
+    visible: true,
+    variation: true,
+    options: Array.from(optionSets[idx])
+  }));
+  return { attributes, tierNames, normalizedPerChild };
+}
+async function findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku) {
+  const cleanSku = String(sku || "").trim();
+  if (!cleanSku) return null;
+  const url2 = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+    sku: cleanSku,
+    per_page: 1,
+    _fields: "id,sku,type"
+  });
+  const res = await wooFetch(url2, { method: "GET", headers: { Authorization: auth } }, 15e3);
+  if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
+    return res.data[0];
+  }
+  return null;
+}
+async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const pricingConfig = opts.pricingConfig || {};
+  const includeImages = opts.includeImages !== false;
+  const categoryIds = Array.isArray(opts.categoryIds) ? opts.categoryIds : [];
+  const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
+  const images = [];
+  if (includeImages) {
+    const rawUrls = [
+      ...Array.isArray(product?.images) ? product.images : [],
+      product?.imageUrl,
+      product?.avatarUrl
+    ].map((u) => typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()).filter((u) => /^https?:\/\//i.test(u));
+    const uniqueUrls = [...new Set(rawUrls)].slice(0, 8);
+    uniqueUrls.forEach((src, position) => images.push({ src, position }));
+  }
+  const basePayload = {
+    name: String(product?.title || product?.name || "S\u1EA3n ph\u1EA9m ch\u01B0a \u0111\u1EB7t t\xEAn").trim(),
+    status: product?.status === "draft" ? "draft" : "publish",
+    description: String(product?.description || ""),
+    ...categoryIds.length > 0 ? { categories: categoryIds.map((id) => ({ id: Number(id) })) } : {},
+    ...images.length > 0 ? { images } : {}
+  };
+  let wooId = String(product?.wooId || "").trim();
+  if (children.length === 0) {
+    const { regularPrice, salePrice } = computeWooPrices(product?.sellingPrice, pricingConfig);
+    const stockQty = Math.max(0, Math.round(Number(product?.stock) || 0));
+    const sku = String(product?.sku || "").trim();
+    if (!wooId && sku) {
+      const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku);
+      if (existing?.id) wooId = String(existing.id);
+    }
+    const simplePayload = {
+      ...basePayload,
+      type: "simple",
+      ...sku ? { sku } : {},
+      regular_price: regularPrice,
+      sale_price: salePrice,
+      manage_stock: true,
+      stock_quantity: stockQty,
+      stock_status: stockQty > 0 ? "instock" : "outofstock"
+    };
+    const endpoint = wooId ? `products/${wooId}` : "products";
+    const method = wooId ? "PUT" : "POST";
+    const url2 = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
+    const res = await wooFetch(
+      url2,
+      { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
+      45e3
+    );
+    if (!res.ok) {
+      const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
+      return { success: false, message: `WooCommerce l\u1ED7i (${method} ${endpoint}): ${errMsg}` };
+    }
+    return {
+      success: true,
+      wooId: String(res.data.id),
+      variationIds: {},
+      type: "simple"
+    };
+  }
+  const { attributes, tierNames, normalizedPerChild } = buildWooVariantAttributes(children);
+  const parentSku = String(product?.sku || product?.parentSku || "").trim();
+  if (!wooId && parentSku) {
+    const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, parentSku);
+    if (existing?.id) wooId = String(existing.id);
+  }
+  const variablePayload = {
+    ...basePayload,
+    type: "variable",
+    ...parentSku ? { sku: parentSku } : {},
+    attributes
+  };
+  const parentEndpoint = wooId ? `products/${wooId}` : "products";
+  const parentMethod = wooId ? "PUT" : "POST";
+  const parentUrl = buildAuthWooUrl(wooUrl, parentEndpoint, consumerKey, consumerSecret);
+  const parentRes = await wooFetch(
+    parentUrl,
+    { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
+    45e3
+  );
+  if (!parentRes.ok || !parentRes.data?.id) {
+    const errMsg = parentRes.data?.message || parentRes.data?.code || `HTTP ${parentRes.status}`;
+    return { success: false, message: `WooCommerce l\u1ED7i t\u1EA1o s\u1EA3n ph\u1EA9m cha: ${errMsg}` };
+  }
+  wooId = String(parentRes.data.id);
+  const variationIds = {};
+  const toCreate = [];
+  const toUpdate = [];
+  children.forEach((child, idx) => {
+    const { regularPrice, salePrice } = computeWooPrices(child?.sellingPrice, pricingConfig);
+    const stockQty = Math.max(0, Math.round(Number(child?.stock) || 0));
+    const varAttrs = tierNames.map((name, tIdx) => ({
+      name,
+      option: normalizedPerChild[idx][tIdx]
+    }));
+    const childImage = includeImages && /^https?:\/\//i.test(String(child?.imageUrl || child?.avatarUrl || "")) ? { src: String(child.imageUrl || child.avatarUrl).trim() } : void 0;
+    const varPayload = {
+      ...child?.sku ? { sku: String(child.sku).trim() } : {},
+      regular_price: regularPrice,
+      sale_price: salePrice,
+      manage_stock: true,
+      stock_quantity: stockQty,
+      stock_status: stockQty > 0 ? "instock" : "outofstock",
+      attributes: varAttrs,
+      ...childImage ? { image: childImage } : {}
+    };
+    const existingVarId = String(child?.wooVariationId || "").trim();
+    if (existingVarId) {
+      toUpdate.push({ child, payload: { id: Number(existingVarId), ...varPayload } });
+    } else {
+      toCreate.push({ child, payload: varPayload });
+    }
+  });
+  const CHUNK_SIZE = 50;
+  const batchEndpoint = `products/${wooId}/variations/batch`;
+  const batchUrl = buildAuthWooUrl(wooUrl, batchEndpoint, consumerKey, consumerSecret);
+  for (let i2 = 0; i2 < Math.max(toCreate.length, toUpdate.length); i2 += CHUNK_SIZE) {
+    const createSlice = toCreate.slice(i2, i2 + CHUNK_SIZE);
+    const updateSlice = toUpdate.slice(i2, i2 + CHUNK_SIZE);
+    if (createSlice.length === 0 && updateSlice.length === 0) break;
+    const body = {
+      ...createSlice.length > 0 ? { create: createSlice.map((x2) => x2.payload) } : {},
+      ...updateSlice.length > 0 ? { update: updateSlice.map((x2) => x2.payload) } : {}
+    };
+    const varRes = await wooFetch(
+      batchUrl,
+      { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
+      45e3
+    );
+    if (!varRes.ok) {
+      const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
+      return {
+        success: false,
+        wooId,
+        variationIds,
+        message: `T\u1EA1o cha OK (ID: ${wooId}) nh\u01B0ng l\u1ED7i bi\u1EBFn th\u1EC3: ${errMsg}`
+      };
+    }
+    const createdList = Array.isArray(varRes.data?.create) ? varRes.data.create : [];
+    createdList.forEach((createdItem, cIdx) => {
+      const targetChild = createSlice[cIdx]?.child;
+      if (targetChild && createdItem?.id) {
+        const key = String(targetChild.id || targetChild.sku || "").trim();
+        if (key) variationIds[key] = String(createdItem.id);
+      }
+    });
+    const updatedList = Array.isArray(varRes.data?.update) ? varRes.data.update : [];
+    updatedList.forEach((updatedItem, uIdx) => {
+      const targetChild = updateSlice[uIdx]?.child;
+      if (targetChild && updatedItem?.id) {
+        const key = String(targetChild.id || targetChild.sku || "").trim();
+        if (key) variationIds[key] = String(updatedItem.id);
+      }
+    });
+  }
+  return {
+    success: true,
+    wooId,
+    variationIds,
+    type: "variable"
+  };
+}
+async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, updated: 0, errors: ["Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce"] };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const simpleUpdates = [];
+  const variationsByParent = /* @__PURE__ */ new Map();
+  for (const product of products) {
+    const wooId = String(product?.wooId || "").trim();
+    if (!wooId) continue;
+    const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
+    if (children.length === 0) {
+      const { regularPrice, salePrice } = computeWooPrices(product?.sellingPrice, pricingConfig);
+      const stockQty = Math.max(0, Math.round(Number(product?.stock) || 0));
+      simpleUpdates.push({
+        id: Number(wooId),
+        regular_price: regularPrice,
+        sale_price: salePrice,
+        manage_stock: true,
+        stock_quantity: stockQty,
+        stock_status: stockQty > 0 ? "instock" : "outofstock"
+      });
+    } else {
+      const list = variationsByParent.get(wooId) || [];
+      for (const child of children) {
+        const varId = String(child?.wooVariationId || "").trim();
+        if (!varId) continue;
+        const { regularPrice, salePrice } = computeWooPrices(child?.sellingPrice, pricingConfig);
+        const stockQty = Math.max(0, Math.round(Number(child?.stock) || 0));
+        list.push({
+          id: Number(varId),
+          regular_price: regularPrice,
+          sale_price: salePrice,
+          manage_stock: true,
+          stock_quantity: stockQty,
+          stock_status: stockQty > 0 ? "instock" : "outofstock"
+        });
+      }
+      if (list.length > 0) variationsByParent.set(wooId, list);
+    }
+  }
+  let updated = 0;
+  const errors = [];
+  const CHUNK_SIZE = 50;
+  for (let i2 = 0; i2 < simpleUpdates.length; i2 += CHUNK_SIZE) {
+    const chunk = simpleUpdates.slice(i2, i2 + CHUNK_SIZE);
+    const url2 = buildAuthWooUrl(wooUrl, "products/batch", consumerKey, consumerSecret);
+    const res = await wooFetch(
+      url2,
+      { method: "POST", headers: { Authorization: auth }, body: JSON.stringify({ update: chunk }) },
+      3e4
+    );
+    if (res.ok) {
+      updated += chunk.length;
+    } else {
+      errors.push(res.data?.message || `products/batch HTTP ${res.status}`);
+    }
+  }
+  for (const [parentWooId, varList] of variationsByParent.entries()) {
+    for (let i2 = 0; i2 < varList.length; i2 += CHUNK_SIZE) {
+      const chunk = varList.slice(i2, i2 + CHUNK_SIZE);
+      const url2 = buildAuthWooUrl(wooUrl, `products/${parentWooId}/variations/batch`, consumerKey, consumerSecret);
+      const res = await wooFetch(
+        url2,
+        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify({ update: chunk }) },
+        3e4
+      );
+      if (res.ok) {
+        updated += chunk.length;
+      } else {
+        errors.push(`Parent ${parentWooId}: ${res.data?.message || `HTTP ${res.status}`}`);
+      }
+    }
+  }
+  return { success: errors.length === 0, updated, errors };
 }
 var init_wooCommerce = __esm({
   "services/wooCommerce.js"() {
@@ -142235,8 +142652,235 @@ async function updateWooCommerceOrderStatus(req, res) {
 // server.ts
 init_wooCommerce();
 
-// modules/orders/orderWorkLock.js
+// services/wooCommerceProductSync.js
 var import_node_crypto12 = __toESM(require("node:crypto"), 1);
+init_wooCommerce();
+init_concurrency();
+var DEFAULT_WOO_SYNC_CONFIG = {
+  discountPercent: 25,
+  roundUnit: 1e3,
+  showStrikePrice: true,
+  defaultCategoryName: "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m",
+  autoSyncEnabled: true
+};
+function resolveWooProductSyncConfig(channelSettings = {}) {
+  const raw = channelSettings?.wooSyncConfig || {};
+  const discount = Number(raw.discountPercent);
+  const round = Number(raw.roundUnit);
+  return {
+    discountPercent: Number.isFinite(discount) ? Math.min(99, Math.max(0, discount)) : DEFAULT_WOO_SYNC_CONFIG.discountPercent,
+    roundUnit: Number.isFinite(round) && round >= 1 ? Math.round(round) : DEFAULT_WOO_SYNC_CONFIG.roundUnit,
+    showStrikePrice: raw.showStrikePrice !== false,
+    defaultCategoryName: String(raw.defaultCategoryName || DEFAULT_WOO_SYNC_CONFIG.defaultCategoryName).trim() || "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m",
+    autoSyncEnabled: raw.autoSyncEnabled !== false
+  };
+}
+function buildProductWooSyncHash(product, pricingConfig) {
+  const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
+  const sig = children.length === 0 ? {
+    s: Math.max(0, Math.round(Number(product?.stock) || 0)),
+    p: computeWooPrices(product?.sellingPrice, pricingConfig)
+  } : children.map((c) => ({
+    k: String(c.id || c.sku || ""),
+    s: Math.max(0, Math.round(Number(c?.stock) || 0)),
+    p: computeWooPrices(c?.sellingPrice, pricingConfig)
+  }));
+  return import_node_crypto12.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
+}
+function createWooCommerceProductSync(deps23) {
+  let activeJob = null;
+  function pickConnectedWooShop(shopId) {
+    const settings = deps23.loadChannelSettings();
+    const wooShops = (settings?.shops || []).filter(
+      (s2) => s2.platform === "woocommerce" && s2.connected !== false && s2.wooUrl
+    );
+    if (!wooShops.length) return { shop: null, settings };
+    const target = String(shopId || "").trim();
+    const shop = target ? wooShops.find((s2) => String(s2.id || "") === target || String(s2.shopId || "") === target) || wooShops[0] : wooShops[0];
+    return { shop, settings };
+  }
+  function getStatus() {
+    if (!activeJob) {
+      return { running: false, phase: "idle", total: 0, processed: 0, succeeded: 0, failed: 0, errors: [] };
+    }
+    return { ...activeJob };
+  }
+  async function draftOldProducts(opts = {}) {
+    const { shop } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, updatedCount: 0, message: "Ch\u01B0a k\u1EBFt n\u1ED1i shop WooCommerce n\xE0o." };
+    }
+    return draftAllWooProducts(shop, { perPage: 50 });
+  }
+  async function startFullSync(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "Ti\u1EBFn tr\xECnh \u0111\u1ED3ng b\u1ED9 WooCommerce \u0111ang ch\u1EA1y." };
+    }
+    const { shop, settings } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, message: "Ch\u01B0a k\u1EBFt n\u1ED1i shop WooCommerce n\xE0o (ho\u1EB7c Sync \u0111ang t\u1EAFt)." };
+    }
+    const pricingConfig = {
+      ...resolveWooProductSyncConfig(settings),
+      ...opts.pricingConfig || {}
+    };
+    const forceResync = opts.forceResync === true;
+    const onlyShopee = opts.onlyShopee !== false;
+    const allProducts = await deps23.loadProducts();
+    const candidates = allProducts.filter((p) => {
+      if (!p) return false;
+      if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
+      if (!forceResync && p.wooId) return false;
+      return true;
+    });
+    activeJob = {
+      running: true,
+      phase: "starting",
+      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: candidates.length,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: allProducts.length - candidates.length,
+      errors: [],
+      message: `Chu\u1EA9n b\u1ECB \u0111\u1ED3ng b\u1ED9 ${candidates.length} s\u1EA3n ph\u1EA9m l\xEAn ${shop.shopName}...`
+    };
+    setImmediate(() => {
+      void runFullSyncJob(shop, pricingConfig, candidates, forceResync).catch((err) => {
+        if (activeJob) {
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+          activeJob.message = err?.message || "\u0110\u1ED3ng b\u1ED9 WooCommerce l\u1ED7i.";
+        }
+      });
+    });
+    return { success: true, started: true, status: getStatus() };
+  }
+  async function runFullSyncJob(shop, pricingConfig, candidates, forceResync) {
+    try {
+      activeJob.phase = "category";
+      activeJob.message = `Ki\u1EC3m tra danh m\u1EE5c "${pricingConfig.defaultCategoryName}" tr\xEAn WooCommerce...`;
+      const categoryId = await ensureWooCategory(shop, pricingConfig.defaultCategoryName);
+      const categoryIds = categoryId ? [categoryId] : [];
+      activeJob.phase = "syncing";
+      const SAVE_BATCH_SIZE = 10;
+      const dirtyRows = [];
+      for (let i2 = 0; i2 < candidates.length; i2++) {
+        const product = candidates[i2];
+        activeJob.message = `\u0110ang \u0111\u1EA9y (${i2 + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
+        try {
+          const targetProduct = forceResync ? {
+            ...product,
+            wooId: void 0,
+            children: Array.isArray(product.children) ? product.children.map((c) => ({ ...c, wooVariationId: void 0 })) : product.children
+          } : product;
+          const res = await upsertShopeeProductToWoo(shop, targetProduct, {
+            pricingConfig,
+            categoryIds,
+            includeImages: true
+          });
+          if (res.success && res.wooId) {
+            const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+            const updatedChildren = Array.isArray(product.children) ? product.children.map((c) => {
+              const key = String(c.id || c.sku || "").trim();
+              const varId = res.variationIds?.[key] || c.wooVariationId;
+              return varId ? { ...c, wooVariationId: String(varId) } : c;
+            }) : product.children;
+            const nextProduct = {
+              ...product,
+              wooId: String(res.wooId),
+              channels: [.../* @__PURE__ */ new Set([...Array.isArray(product.channels) ? product.channels : [], "woocommerce"])],
+              children: updatedChildren,
+              wooLastSyncedAt: nowIso,
+              wooSyncHash: buildProductWooSyncHash({ ...product, children: updatedChildren }, pricingConfig)
+            };
+            dirtyRows.push(nextProduct);
+            activeJob.succeeded++;
+          } else {
+            activeJob.failed++;
+            if (activeJob.errors.length < 30) {
+              activeJob.errors.push({
+                sku: product.sku || product.id,
+                title: product.title || "",
+                message: res.message || "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh"
+              });
+            }
+          }
+        } catch (err) {
+          activeJob.failed++;
+          if (activeJob.errors.length < 30) {
+            activeJob.errors.push({
+              sku: product.sku || product.id,
+              title: product.title || "",
+              message: err?.message || String(err)
+            });
+          }
+        }
+        activeJob.processed++;
+        if (dirtyRows.length >= SAVE_BATCH_SIZE) {
+          await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+        }
+        await sleep(180);
+      }
+      if (dirtyRows.length > 0) {
+        await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+      }
+      activeJob.running = false;
+      activeJob.phase = "done";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = `Ho\xE0n t\u1EA5t: ${activeJob.succeeded} th\xE0nh c\xF4ng, ${activeJob.failed} l\u1ED7i.`;
+    } catch (err) {
+      activeJob.running = false;
+      activeJob.phase = "error";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = err?.message || String(err);
+    }
+  }
+  async function syncChangedStockPrices(productsToCheck, opts = {}) {
+    const { shop, settings } = pickConnectedWooShop(opts.shopId);
+    if (!shop) return { success: false, updated: 0, skipped: true };
+    const pricingConfig = resolveWooProductSyncConfig(settings);
+    if (!opts.force && !pricingConfig.autoSyncEnabled) {
+      return { success: true, updated: 0, skipped: true };
+    }
+    const changed = [];
+    const nextHashes = /* @__PURE__ */ new Map();
+    for (const p of productsToCheck || []) {
+      if (!p?.wooId) continue;
+      const hash2 = buildProductWooSyncHash(p, pricingConfig);
+      if (opts.force || p.wooSyncHash !== hash2) {
+        changed.push(p);
+        nextHashes.set(p.id, hash2);
+      }
+    }
+    if (changed.length === 0) {
+      return { success: true, updated: 0, skipped: false };
+    }
+    const res = await batchUpdateWooStockPrice(shop, changed, pricingConfig);
+    if (res.updated > 0) {
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const updatedRows = changed.map((p) => ({
+        ...p,
+        wooLastSyncedAt: nowIso,
+        wooSyncHash: nextHashes.get(p.id)
+      }));
+      await deps23.upsertProducts(updatedRows);
+    }
+    return res;
+  }
+  return {
+    getStatus,
+    draftOldProducts,
+    startFullSync,
+    syncChangedStockPrices
+  };
+}
+
+// modules/orders/orderWorkLock.js
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 var import_mongoose21 = __toESM(require("mongoose"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var completedOwners = /* @__PURE__ */ new Map();
@@ -142248,7 +142892,7 @@ async function withOrderWorkLock(shopId, orderSn, work) {
   if (import_mongoose21.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
   const locks = db.collection("shopee_order_work_locks");
   const key = `${shopId}:${orderSn}`;
-  const owner = import_node_crypto12.default.randomUUID();
+  const owner = import_node_crypto13.default.randomUUID();
   if (completedOwners.has(key)) {
     await locks.deleteOne({ _id: key, owner: completedOwners.get(key) });
     completedOwners.delete(key);
@@ -143381,6 +144025,7 @@ function getOrderChangeStreamStats() {
 }
 
 // server.ts
+var wooProductSyncRef = null;
 function asRouter(mod) {
   if (mod && typeof mod.use === "function") return mod;
   if (mod?.default && typeof mod.default.use === "function") return mod.default;
@@ -150192,8 +150837,28 @@ async function syncProductToWoo(product, shop) {
     ];
   }
   try {
+    const channelSettings = loadChannelSettings();
+    const pricingConfig = resolveWooProductSyncConfig(channelSettings);
+    const hasChildren = Array.isArray(product?.children) && product.children.length > 0;
+    if (hasChildren) {
+      const batchRes = await batchUpdateWooStockPrice(shop, [product], pricingConfig);
+      if (!batchRes.success || batchRes.updated === 0) {
+        const msg = batchRes.errors?.join(" | ") || "Ch\u01B0a c\xF3 wooVariationId cho c\xE1c bi\u1EBFn th\u1EC3";
+        return [
+          { ...base, action: "update_stock", success: false, message: msg },
+          { ...base, action: "update_price", success: false, message: msg }
+        ];
+      }
+      const okMsg2 = `C\u1EADp nh\u1EADt ${batchRes.updated} bi\u1EBFn th\u1EC3 WooCommerce th\xE0nh c\xF4ng (ID: ${product.wooId})`;
+      return [
+        { ...base, action: "update_stock", success: true, message: okMsg2 },
+        { ...base, action: "update_price", success: true, message: okMsg2 }
+      ];
+    }
+    const { regularPrice, salePrice } = computeWooPrices(product.sellingPrice, pricingConfig);
     const result = await updateWooProductStockPrice(shop, product.wooId, {
-      regular_price: Math.round(Number(product.sellingPrice) || 0),
+      regular_price: Number(regularPrice) || 0,
+      ...salePrice ? { sale_price: Number(salePrice) } : { sale_price: "" },
       stock_quantity: Math.max(0, Math.round(Number(product.stock) || 0))
     });
     if (!result.success) {
@@ -151361,6 +152026,18 @@ async function syncShopeeWarehouseSinglePage(shopId, accessToken, offset) {
   const dedupedRows = dedupeShopeeParentVariantRows(pageRows);
   const mergeResult = dedupedRows.length > 0 ? await mergeWarehouseProductsBatch(dedupedRows) : { upserted: 0, existingCount: 0, upsertCount: 0, batchRows: 0, loadMs: 0, upsertMs: 0 };
   const savedCount = mergeResult.upserted;
+  try {
+    if (dedupedRows.length > 0 && wooProductSyncRef) {
+      const syncedIds = dedupedRows.map((r2) => String(r2?.id || "")).filter(Boolean);
+      const latestRows = syncedIds.length > 0 ? await loadProductsByIdsFromStore(syncedIds, []) : [];
+      if (latestRows.length > 0) {
+        void wooProductSyncRef.syncChangedStockPrices(latestRows).catch((err) => {
+          console.warn("[WooCommerce AutoSync] syncChangedStockPrices:", err?.message || err);
+        });
+      }
+    }
+  } catch {
+  }
   let productCount = Number(mergeResult.existingCount || 0) + Number(savedCount || 0);
   try {
     productCount = await countProducts();
@@ -151458,15 +152135,31 @@ async function fetchShopeeItemVariants(shopId, accessToken, itemId) {
 }
 function mergeShopeeRowPreservingLocal(existing, incoming) {
   if (!existing) return incoming;
-  return {
+  const merged = {
     ...existing,
     ...incoming,
     importPrice: existing.importPrice ?? incoming.importPrice,
     wholesalePrice: existing.wholesalePrice ?? incoming.wholesalePrice,
     weight: existing.weight ?? incoming.weight,
     unit: existing.unit ?? incoming.unit,
-    description: existing.description || incoming.description
+    description: existing.description || incoming.description,
+    wooId: existing.wooId ?? incoming.wooId,
+    wooVariationId: existing.wooVariationId ?? incoming.wooVariationId,
+    wooLastSyncedAt: existing.wooLastSyncedAt ?? incoming.wooLastSyncedAt,
+    wooSyncHash: existing.wooSyncHash ?? incoming.wooSyncHash
   };
+  if (Array.isArray(existing.children) && Array.isArray(incoming.children) && incoming.children.length > 0) {
+    const existingChildById = /* @__PURE__ */ new Map();
+    for (const c of existing.children) {
+      if (c?.id) existingChildById.set(String(c.id), c);
+      if (c?.shopeeModelId) existingChildById.set(`m:${c.shopeeModelId}`, c);
+    }
+    merged.children = incoming.children.map((c) => {
+      const prevChild = (c?.id ? existingChildById.get(String(c.id)) : void 0) || (c?.shopeeModelId ? existingChildById.get(`m:${c.shopeeModelId}`) : void 0);
+      return prevChild?.wooVariationId && !c?.wooVariationId ? { ...c, wooVariationId: prevChild.wooVariationId } : c;
+    });
+  }
+  return merged;
 }
 function replaceProductsForShopeeItem(products, itemId, variantProducts) {
   const key = String(itemId);
@@ -162259,6 +162952,48 @@ async function startServer() {
   app.post("/api/woocommerce/orders/sync", authMiddleware, syncWooCommerceOrders);
   app.post("/api/woocommerce/orders/update-status", authMiddleware, updateWooCommerceOrderStatus);
   app.get("/api/woocommerce/test-connection", authMiddleware, testWooCommerceConnectionHandler);
+  const wooProductSync = createWooCommerceProductSync({
+    loadChannelSettings,
+    loadProducts,
+    upsertProducts: upsertProductsToStoreAsync
+  });
+  wooProductSyncRef = wooProductSync;
+  app.post("/api/woocommerce/products/draft-all", authMiddleware, async (req, res) => {
+    try {
+      const result = await wooProductSync.draftOldProducts({ shopId: req.body?.shopId });
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i \u0111\u01B0a s\u1EA3n ph\u1EA9m v\u1EC1 Nh\xE1p" });
+    }
+  });
+  app.post("/api/woocommerce/products/full-sync", authMiddleware, async (req, res) => {
+    try {
+      const result = await wooProductSync.startFullSync({
+        shopId: req.body?.shopId,
+        forceResync: Boolean(req.body?.forceResync),
+        onlyShopee: req.body?.onlyShopee !== false,
+        pricingConfig: req.body?.pricingConfig
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i kh\u1EDFi ch\u1EA1y \u0111\u1ED3ng b\u1ED9 WooCommerce" });
+    }
+  });
+  app.get("/api/woocommerce/products/sync-status", authMiddleware, (_req, res) => {
+    return res.status(200).json({ success: true, ...wooProductSync.getStatus() });
+  });
+  app.post("/api/woocommerce/products/sync-changed", authMiddleware, async (req, res) => {
+    try {
+      const allProducts = await loadProducts();
+      const result = await wooProductSync.syncChangedStockPrices(allProducts, {
+        shopId: req.body?.shopId,
+        force: Boolean(req.body?.force)
+      });
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i \u0111\u1ED3ng b\u1ED9 gi\xE1 & t\u1ED3n WooCommerce" });
+    }
+  });
   async function prewarmShopeeAddressCacheForShip(toShip, shipMethod) {
     if (shipMethod !== "pickup") return;
     const shopIds = [

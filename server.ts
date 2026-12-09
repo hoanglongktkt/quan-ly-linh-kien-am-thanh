@@ -401,7 +401,14 @@ import {
   publishProductToWooCommerce,
   updateWooProductStockPrice,
   resolveWooCredentials,
+  computeWooPrices,
+  batchUpdateWooStockPrice,
 } from "./services/wooCommerce.js";
+import {
+  createWooCommerceProductSync,
+  resolveWooProductSyncConfig,
+} from "./services/wooCommerceProductSync.js";
+let wooProductSyncRef: ReturnType<typeof createWooCommerceProductSync> | null = null;
 import { syncTiktokProductStockPrice } from "./services/tiktok/products.js";
 import {
   initShopeeProductsController,
@@ -8938,8 +8945,29 @@ async function syncProductToWoo(product: any, shop: any): Promise<ChannelSyncLin
   }
 
   try {
+    const channelSettings = loadChannelSettings();
+    const pricingConfig = resolveWooProductSyncConfig(channelSettings);
+    const hasChildren = Array.isArray(product?.children) && product.children.length > 0;
+    if (hasChildren) {
+      const batchRes = await batchUpdateWooStockPrice(shop, [product], pricingConfig);
+      if (!batchRes.success || batchRes.updated === 0) {
+        const msg = batchRes.errors?.join(" | ") || "Chưa có wooVariationId cho các biến thể";
+        return [
+          { ...base, action: "update_stock", success: false, message: msg },
+          { ...base, action: "update_price", success: false, message: msg },
+        ];
+      }
+      const okMsg = `Cập nhật ${batchRes.updated} biến thể WooCommerce thành công (ID: ${product.wooId})`;
+      return [
+        { ...base, action: "update_stock", success: true, message: okMsg },
+        { ...base, action: "update_price", success: true, message: okMsg },
+      ];
+    }
+
+    const { regularPrice, salePrice } = computeWooPrices(product.sellingPrice, pricingConfig);
     const result = await updateWooProductStockPrice(shop, product.wooId, {
-      regular_price: Math.round(Number(product.sellingPrice) || 0),
+      regular_price: Number(regularPrice) || 0,
+      ...(salePrice ? { sale_price: Number(salePrice) } : { sale_price: "" }),
       stock_quantity: Math.max(0, Math.round(Number(product.stock) || 0)),
     });
     if (!result.success) {
@@ -10637,6 +10665,19 @@ async function syncShopeeWarehouseSinglePage(
       ? await mergeWarehouseProductsBatch(dedupedRows)
       : { upserted: 0, existingCount: 0, upsertCount: 0, batchRows: 0, loadMs: 0, upsertMs: 0 };
   const savedCount = mergeResult.upserted;
+  try {
+    if (dedupedRows.length > 0 && wooProductSyncRef) {
+      const syncedIds = dedupedRows.map((r: any) => String(r?.id || "")).filter(Boolean);
+      const latestRows = syncedIds.length > 0 ? await loadProductsByIdsFromStore(syncedIds, []) : [];
+      if (latestRows.length > 0) {
+        void wooProductSyncRef.syncChangedStockPrices(latestRows).catch((err: any) => {
+          console.warn("[WooCommerce AutoSync] syncChangedStockPrices:", err?.message || err);
+        });
+      }
+    }
+  } catch {
+    /* non-blocking */
+  }
   // Tránh loadProducts() lần 2 (nặng, dễ timeout/500 HTML trên cPanel).
   let productCount = Number(mergeResult.existingCount || 0) + Number(savedCount || 0);
   try {
@@ -10845,7 +10886,7 @@ async function fetchShopeeItemVariants(
 
 function mergeShopeeRowPreservingLocal(existing: any, incoming: any): any {
   if (!existing) return incoming;
-  return {
+  const merged = {
     ...existing,
     ...incoming,
     importPrice: existing.importPrice ?? incoming.importPrice,
@@ -10853,7 +10894,27 @@ function mergeShopeeRowPreservingLocal(existing: any, incoming: any): any {
     weight: existing.weight ?? incoming.weight,
     unit: existing.unit ?? incoming.unit,
     description: existing.description || incoming.description,
+    wooId: existing.wooId ?? incoming.wooId,
+    wooVariationId: existing.wooVariationId ?? incoming.wooVariationId,
+    wooLastSyncedAt: existing.wooLastSyncedAt ?? incoming.wooLastSyncedAt,
+    wooSyncHash: existing.wooSyncHash ?? incoming.wooSyncHash,
   };
+  if (Array.isArray(existing.children) && Array.isArray(incoming.children) && incoming.children.length > 0) {
+    const existingChildById = new Map<string, any>();
+    for (const c of existing.children) {
+      if (c?.id) existingChildById.set(String(c.id), c);
+      if (c?.shopeeModelId) existingChildById.set(`m:${c.shopeeModelId}`, c);
+    }
+    merged.children = incoming.children.map((c: any) => {
+      const prevChild =
+        (c?.id ? existingChildById.get(String(c.id)) : undefined) ||
+        (c?.shopeeModelId ? existingChildById.get(`m:${c.shopeeModelId}`) : undefined);
+      return prevChild?.wooVariationId && !c?.wooVariationId
+        ? { ...c, wooVariationId: prevChild.wooVariationId }
+        : c;
+    });
+  }
+  return merged;
 }
 
 function replaceProductsForShopeeItem(products: any[], itemId: string, variantProducts: any[]): any[] {
@@ -25910,6 +25971,54 @@ async function startServer() {
   app.post("/api/woocommerce/orders/sync", authMiddleware, syncWooCommerceOrders);
   app.post("/api/woocommerce/orders/update-status", authMiddleware, updateWooCommerceOrderStatus);
   app.get("/api/woocommerce/test-connection", authMiddleware, testWooCommerceConnectionHandler);
+
+  // --- WooCommerce products sync (Shopee -> WooCommerce) ----------------------
+  const wooProductSync = createWooCommerceProductSync({
+    loadChannelSettings,
+    loadProducts,
+    upsertProducts: upsertProductsToStoreAsync,
+  });
+  wooProductSyncRef = wooProductSync;
+
+  app.post("/api/woocommerce/products/draft-all", authMiddleware, async (req: any, res: any) => {
+    try {
+      const result = await wooProductSync.draftOldProducts({ shopId: req.body?.shopId });
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || "Lỗi đưa sản phẩm về Nháp" });
+    }
+  });
+
+  app.post("/api/woocommerce/products/full-sync", authMiddleware, async (req: any, res: any) => {
+    try {
+      const result = await wooProductSync.startFullSync({
+        shopId: req.body?.shopId,
+        forceResync: Boolean(req.body?.forceResync),
+        onlyShopee: req.body?.onlyShopee !== false,
+        pricingConfig: req.body?.pricingConfig,
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || "Lỗi khởi chạy đồng bộ WooCommerce" });
+    }
+  });
+
+  app.get("/api/woocommerce/products/sync-status", authMiddleware, (_req: any, res: any) => {
+    return res.status(200).json({ success: true, ...wooProductSync.getStatus() });
+  });
+
+  app.post("/api/woocommerce/products/sync-changed", authMiddleware, async (req: any, res: any) => {
+    try {
+      const allProducts = await loadProducts();
+      const result = await wooProductSync.syncChangedStockPrices(allProducts, {
+        shopId: req.body?.shopId,
+        force: Boolean(req.body?.force),
+      });
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || "Lỗi đồng bộ giá & tồn WooCommerce" });
+    }
+  });
 
   // --- Shopee logistics: "Chuẩn bị hàng" (ship_order) ------------------------
 

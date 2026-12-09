@@ -34,6 +34,9 @@ export interface Product {
   avatarUrl?: string;
   tiktokId?: string;
   wooId?: string; // WooCommerce Product ID
+  wooVariationId?: string; // WooCommerce Variation ID (for child variants)
+  wooLastSyncedAt?: string;
+  wooSyncHash?: string;
   status: 'active' | 'draft' | 'out_of_stock';
   description: string;
   imageUrl?: string;
@@ -408,6 +411,14 @@ export interface ChannelSettings {
   woocommerceUrl?: string;
   woocommerceConsumerKey?: string;
   woocommerceConsumerSecret?: string;
+  /** Cài đặt đồng bộ sản phẩm Shopee -> WooCommerce */
+  wooSyncConfig?: {
+    discountPercent?: number;
+    roundUnit?: number;
+    showStrikePrice?: boolean;
+    defaultCategoryName?: string;
+    autoSyncEnabled?: boolean;
+  };
   shops?: ConnectedShop[];
 }
 

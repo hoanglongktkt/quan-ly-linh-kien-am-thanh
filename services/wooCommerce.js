@@ -599,3 +599,508 @@ export async function testWooCommerceConnection(shopConfig) {
     message: `Kết nối thành công (WooCommerce ${data.version || "?"})`,
   };
 }
+
+// ─── PRODUCT SYNC (SHOPEE -> WOOCOMMERCE, VARIATIONS & BATCH) ──────────────
+
+/**
+ * Compute WooCommerce regular_price (Shopee original/selling) and sale_price (discounted).
+ * Default: 25% off, rounded to nearest 1,000 VND.
+ */
+export function computeWooPrices(shopeePrice, pricingConfig = {}) {
+  const rawBase = Math.max(0, Math.round(Number(shopeePrice) || 0));
+  const discountPercent = Math.min(99, Math.max(0, Number(pricingConfig.discountPercent ?? 25) || 0));
+  const roundUnit = Math.max(1, Math.round(Number(pricingConfig.roundUnit ?? 1000) || 1000));
+  const showStrikePrice = pricingConfig.showStrikePrice !== false;
+
+  if (rawBase <= 0) {
+    return { regularPrice: "0", salePrice: "" };
+  }
+
+  if (discountPercent <= 0) {
+    return { regularPrice: String(rawBase), salePrice: "" };
+  }
+
+  const rawDiscounted = rawBase * (1 - discountPercent / 100);
+  let discounted = Math.round(rawDiscounted / roundUnit) * roundUnit;
+  if (discounted <= 0 && rawBase > 0) {
+    discounted = Math.max(1, Math.round(rawDiscounted));
+  }
+  if (discounted >= rawBase) {
+    discounted = Math.max(1, Math.round(rawDiscounted));
+  }
+
+  if (!showStrikePrice) {
+    return { regularPrice: String(discounted), salePrice: "" };
+  }
+
+  return {
+    regularPrice: String(rawBase),
+    salePrice: discounted < rawBase ? String(discounted) : "",
+  };
+}
+
+function buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret, params = {}) {
+  const baseUrl = buildWooUrl(wooUrl, endpoint, params);
+  return `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}consumer_key=${encodeURIComponent(consumerKey)}&consumer_secret=${encodeURIComponent(consumerSecret)}`;
+}
+
+/**
+ * Ensure a WooCommerce category exists by name and return its numeric ID.
+ */
+export async function ensureWooCategory(shopConfig, categoryName = "Tất cả sản phẩm") {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    throw new Error("Thiếu thông tin kết nối WooCommerce");
+  }
+  const targetName = String(categoryName || "Tất cả sản phẩm").trim() || "Tất cả sản phẩm";
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+
+  const searchUrl = buildAuthWooUrl(wooUrl, "products/categories", consumerKey, consumerSecret, {
+    search: targetName,
+    per_page: 50,
+  });
+  const searchRes = await wooFetch(searchUrl, { method: "GET", headers: { Authorization: auth } }, 20000);
+  if (searchRes.ok && Array.isArray(searchRes.data)) {
+    const exact = searchRes.data.find(
+      (c) => String(c?.name || "").trim().toLowerCase() === targetName.toLowerCase(),
+    );
+    if (exact?.id) return Number(exact.id);
+  }
+
+  const createUrl = buildAuthWooUrl(wooUrl, "products/categories", consumerKey, consumerSecret);
+  const createRes = await wooFetch(
+    createUrl,
+    {
+      method: "POST",
+      headers: { Authorization: auth },
+      body: JSON.stringify({ name: targetName }),
+    },
+    20000,
+  );
+  if (createRes.ok && createRes.data?.id) {
+    return Number(createRes.data.id);
+  }
+  // If term_exists, WooCommerce returns data.resource_id
+  if (createRes.data?.data?.resource_id) {
+    return Number(createRes.data.data.resource_id);
+  }
+  throw new Error(createRes.data?.message || `Không tạo được danh mục "${targetName}" trên WooCommerce`);
+}
+
+/**
+ * Move all non-draft published/pending/private products on WooCommerce to status="draft".
+ */
+export async function draftAllWooProducts(shopConfig, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, updatedCount: 0, message: "Thiếu thông tin kết nối WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const perPage = Math.min(100, Math.max(10, Number(opts.perPage || 50)));
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+
+  let updatedCount = 0;
+  let pageGuard = 0;
+  const maxPages = 200;
+
+  while (pageGuard < maxPages) {
+    pageGuard++;
+    // Always fetch page=1 for status=publish because moving them to draft removes them from publish list.
+    const listUrl = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+      status: "publish",
+      per_page: perPage,
+      page: 1,
+      _fields: "id,status",
+    });
+    const listRes = await wooFetch(listUrl, { method: "GET", headers: { Authorization: auth } }, 25000);
+    if (!listRes.ok || !Array.isArray(listRes.data)) {
+      const errMsg = listRes.data?.message || listRes.data?.code || `HTTP ${listRes.status}`;
+      return {
+        success: false,
+        updatedCount,
+        message: `Lỗi lấy danh sách sản phẩm WooCommerce: ${errMsg}`,
+      };
+    }
+    if (listRes.data.length === 0) break;
+
+    const batchUrl = buildAuthWooUrl(wooUrl, "products/batch", consumerKey, consumerSecret);
+    const batchPayload = {
+      update: listRes.data.map((p) => ({ id: p.id, status: "draft" })),
+    };
+    const batchRes = await wooFetch(
+      batchUrl,
+      {
+        method: "POST",
+        headers: { Authorization: auth },
+        body: JSON.stringify(batchPayload),
+      },
+      30000,
+    );
+    if (!batchRes.ok) {
+      const errMsg = batchRes.data?.message || batchRes.data?.code || `HTTP ${batchRes.status}`;
+      return {
+        success: false,
+        updatedCount,
+        message: `Lỗi đưa sản phẩm về Nháp: ${errMsg}`,
+      };
+    }
+
+    const updatedArr = Array.isArray(batchRes.data?.update) ? batchRes.data.update : listRes.data;
+    updatedCount += updatedArr.length;
+    onProgress?.({ updatedCount, batchSize: updatedArr.length });
+  }
+
+  return {
+    success: true,
+    updatedCount,
+    message:
+      updatedCount > 0
+        ? `Đã đưa ${updatedCount} sản phẩm cũ trên WooCommerce về Nháp.`
+        : "Không còn sản phẩm đang hiển thị (publish) nào trên WooCommerce.",
+  };
+}
+
+/**
+ * Derive WooCommerce variable attributes + per-child option values from internal product + children.
+ */
+function buildWooVariantAttributes(children) {
+  const splitValues = children.map((c) => {
+    if (Array.isArray(c.tierLabels) && c.tierLabels.length > 0) {
+      return c.tierLabels.map((v) => String(v || "").trim()).filter(Boolean);
+    }
+    const raw = String(c.modelName || c.title || c.sku || "").trim();
+    if (!raw) return ["Mặc định"];
+    const parts = raw.split(/\s*[-,|/]\s*/).map((s) => s.trim()).filter(Boolean);
+    return parts.length > 0 ? parts.slice(0, 2) : [raw];
+  });
+
+  const maxTiers = Math.max(1, ...splitValues.map((arr) => arr.length));
+  const tierNames = maxTiers === 1 ? ["Phân loại"] : Array.from({ length: maxTiers }, (_, i) => `Phân loại ${i + 1}`);
+  const optionSets = Array.from({ length: maxTiers }, () => new Set());
+
+  const normalizedPerChild = splitValues.map((arr) => {
+    const padded = [...arr];
+    while (padded.length < maxTiers) padded.push("Mặc định");
+    padded.forEach((val, idx) => optionSets[idx].add(val));
+    return padded;
+  });
+
+  const attributes = tierNames.map((name, idx) => ({
+    name,
+    visible: true,
+    variation: true,
+    options: Array.from(optionSets[idx]),
+  }));
+
+  return { attributes, tierNames, normalizedPerChild };
+}
+
+async function findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku) {
+  const cleanSku = String(sku || "").trim();
+  if (!cleanSku) return null;
+  const url = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+    sku: cleanSku,
+    per_page: 1,
+    _fields: "id,sku,type",
+  });
+  const res = await wooFetch(url, { method: "GET", headers: { Authorization: auth } }, 15000);
+  if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
+    return res.data[0];
+  }
+  return null;
+}
+
+/**
+ * Create or update a product (simple or variable with all variations) on WooCommerce.
+ */
+export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thiếu thông tin kết nối WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const pricingConfig = opts.pricingConfig || {};
+  const includeImages = opts.includeImages !== false;
+  const categoryIds = Array.isArray(opts.categoryIds) ? opts.categoryIds : [];
+  const children = Array.isArray(product?.children) && product.children.length > 0
+    ? product.children
+    : Array.isArray(product?.children_models) && product.children_models.length > 0
+      ? product.children_models
+      : [];
+
+  const images = [];
+  if (includeImages) {
+    const rawUrls = [
+      ...(Array.isArray(product?.images) ? product.images : []),
+      product?.imageUrl,
+      product?.avatarUrl,
+    ]
+      .map((u) => (typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()))
+      .filter((u) => /^https?:\/\//i.test(u));
+    const uniqueUrls = [...new Set(rawUrls)].slice(0, 8);
+    uniqueUrls.forEach((src, position) => images.push({ src, position }));
+  }
+
+  const basePayload = {
+    name: String(product?.title || product?.name || "Sản phẩm chưa đặt tên").trim(),
+    status: product?.status === "draft" ? "draft" : "publish",
+    description: String(product?.description || ""),
+    ...(categoryIds.length > 0 ? { categories: categoryIds.map((id) => ({ id: Number(id) })) } : {}),
+    ...(images.length > 0 ? { images } : {}),
+  };
+
+  let wooId = String(product?.wooId || "").trim();
+
+  if (children.length === 0) {
+    // Simple product
+    const { regularPrice, salePrice } = computeWooPrices(product?.sellingPrice, pricingConfig);
+    const stockQty = Math.max(0, Math.round(Number(product?.stock) || 0));
+    const sku = String(product?.sku || "").trim();
+
+    if (!wooId && sku) {
+      const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku);
+      if (existing?.id) wooId = String(existing.id);
+    }
+
+    const simplePayload = {
+      ...basePayload,
+      type: "simple",
+      ...(sku ? { sku } : {}),
+      regular_price: regularPrice,
+      sale_price: salePrice,
+      manage_stock: true,
+      stock_quantity: stockQty,
+      stock_status: stockQty > 0 ? "instock" : "outofstock",
+    };
+
+    const endpoint = wooId ? `products/${wooId}` : "products";
+    const method = wooId ? "PUT" : "POST";
+    const url = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
+    const res = await wooFetch(
+      url,
+      { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
+      45000,
+    );
+    if (!res.ok) {
+      const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
+      return { success: false, message: `WooCommerce lỗi (${method} ${endpoint}): ${errMsg}` };
+    }
+    return {
+      success: true,
+      wooId: String(res.data.id),
+      variationIds: {},
+      type: "simple",
+    };
+  }
+
+  // Variable product
+  const { attributes, tierNames, normalizedPerChild } = buildWooVariantAttributes(children);
+  const parentSku = String(product?.sku || product?.parentSku || "").trim();
+  if (!wooId && parentSku) {
+    const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, parentSku);
+    if (existing?.id) wooId = String(existing.id);
+  }
+
+  const variablePayload = {
+    ...basePayload,
+    type: "variable",
+    ...(parentSku ? { sku: parentSku } : {}),
+    attributes,
+  };
+
+  const parentEndpoint = wooId ? `products/${wooId}` : "products";
+  const parentMethod = wooId ? "PUT" : "POST";
+  const parentUrl = buildAuthWooUrl(wooUrl, parentEndpoint, consumerKey, consumerSecret);
+  const parentRes = await wooFetch(
+    parentUrl,
+    { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
+    45000,
+  );
+  if (!parentRes.ok || !parentRes.data?.id) {
+    const errMsg = parentRes.data?.message || parentRes.data?.code || `HTTP ${parentRes.status}`;
+    return { success: false, message: `WooCommerce lỗi tạo sản phẩm cha: ${errMsg}` };
+  }
+
+  wooId = String(parentRes.data.id);
+
+  // Build variation batch items
+  const variationIds = {};
+  const toCreate = [];
+  const toUpdate = [];
+
+  children.forEach((child, idx) => {
+    const { regularPrice, salePrice } = computeWooPrices(child?.sellingPrice, pricingConfig);
+    const stockQty = Math.max(0, Math.round(Number(child?.stock) || 0));
+    const varAttrs = tierNames.map((name, tIdx) => ({
+      name,
+      option: normalizedPerChild[idx][tIdx],
+    }));
+    const childImage = includeImages && /^https?:\/\//i.test(String(child?.imageUrl || child?.avatarUrl || ""))
+      ? { src: String(child.imageUrl || child.avatarUrl).trim() }
+      : undefined;
+
+    const varPayload = {
+      ...(child?.sku ? { sku: String(child.sku).trim() } : {}),
+      regular_price: regularPrice,
+      sale_price: salePrice,
+      manage_stock: true,
+      stock_quantity: stockQty,
+      stock_status: stockQty > 0 ? "instock" : "outofstock",
+      attributes: varAttrs,
+      ...(childImage ? { image: childImage } : {}),
+    };
+
+    const existingVarId = String(child?.wooVariationId || "").trim();
+    if (existingVarId) {
+      toUpdate.push({ child, payload: { id: Number(existingVarId), ...varPayload } });
+    } else {
+      toCreate.push({ child, payload: varPayload });
+    }
+  });
+
+  // Chunk variations batch (max 50 per call to prevent WordPress timeout)
+  const CHUNK_SIZE = 50;
+  const batchEndpoint = `products/${wooId}/variations/batch`;
+  const batchUrl = buildAuthWooUrl(wooUrl, batchEndpoint, consumerKey, consumerSecret);
+
+  for (let i = 0; i < Math.max(toCreate.length, toUpdate.length); i += CHUNK_SIZE) {
+    const createSlice = toCreate.slice(i, i + CHUNK_SIZE);
+    const updateSlice = toUpdate.slice(i, i + CHUNK_SIZE);
+    if (createSlice.length === 0 && updateSlice.length === 0) break;
+
+    const body = {
+      ...(createSlice.length > 0 ? { create: createSlice.map((x) => x.payload) } : {}),
+      ...(updateSlice.length > 0 ? { update: updateSlice.map((x) => x.payload) } : {}),
+    };
+    const varRes = await wooFetch(
+      batchUrl,
+      { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
+      45000,
+    );
+    if (!varRes.ok) {
+      const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
+      return {
+        success: false,
+        wooId,
+        variationIds,
+        message: `Tạo cha OK (ID: ${wooId}) nhưng lỗi biến thể: ${errMsg}`,
+      };
+    }
+
+    const createdList = Array.isArray(varRes.data?.create) ? varRes.data.create : [];
+    createdList.forEach((createdItem, cIdx) => {
+      const targetChild = createSlice[cIdx]?.child;
+      if (targetChild && createdItem?.id) {
+        const key = String(targetChild.id || targetChild.sku || "").trim();
+        if (key) variationIds[key] = String(createdItem.id);
+      }
+    });
+    const updatedList = Array.isArray(varRes.data?.update) ? varRes.data.update : [];
+    updatedList.forEach((updatedItem, uIdx) => {
+      const targetChild = updateSlice[uIdx]?.child;
+      if (targetChild && updatedItem?.id) {
+        const key = String(targetChild.id || targetChild.sku || "").trim();
+        if (key) variationIds[key] = String(updatedItem.id);
+      }
+    });
+  }
+
+  return {
+    success: true,
+    wooId,
+    variationIds,
+    type: "variable",
+  };
+}
+
+/**
+ * Fast batch stock & price update (no images) for simple products & variations.
+ */
+export async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, updated: 0, errors: ["Thiếu thông tin kết nối WooCommerce"] };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+
+  const simpleUpdates = [];
+  const variationsByParent = new Map();
+
+  for (const product of products) {
+    const wooId = String(product?.wooId || "").trim();
+    if (!wooId) continue;
+    const children = Array.isArray(product?.children) && product.children.length > 0
+      ? product.children
+      : Array.isArray(product?.children_models) && product.children_models.length > 0
+        ? product.children_models
+        : [];
+
+    if (children.length === 0) {
+      const { regularPrice, salePrice } = computeWooPrices(product?.sellingPrice, pricingConfig);
+      const stockQty = Math.max(0, Math.round(Number(product?.stock) || 0));
+      simpleUpdates.push({
+        id: Number(wooId),
+        regular_price: regularPrice,
+        sale_price: salePrice,
+        manage_stock: true,
+        stock_quantity: stockQty,
+        stock_status: stockQty > 0 ? "instock" : "outofstock",
+      });
+    } else {
+      const list = variationsByParent.get(wooId) || [];
+      for (const child of children) {
+        const varId = String(child?.wooVariationId || "").trim();
+        if (!varId) continue;
+        const { regularPrice, salePrice } = computeWooPrices(child?.sellingPrice, pricingConfig);
+        const stockQty = Math.max(0, Math.round(Number(child?.stock) || 0));
+        list.push({
+          id: Number(varId),
+          regular_price: regularPrice,
+          sale_price: salePrice,
+          manage_stock: true,
+          stock_quantity: stockQty,
+          stock_status: stockQty > 0 ? "instock" : "outofstock",
+        });
+      }
+      if (list.length > 0) variationsByParent.set(wooId, list);
+    }
+  }
+
+  let updated = 0;
+  const errors = [];
+  const CHUNK_SIZE = 50;
+
+  for (let i = 0; i < simpleUpdates.length; i += CHUNK_SIZE) {
+    const chunk = simpleUpdates.slice(i, i + CHUNK_SIZE);
+    const url = buildAuthWooUrl(wooUrl, "products/batch", consumerKey, consumerSecret);
+    const res = await wooFetch(
+      url,
+      { method: "POST", headers: { Authorization: auth }, body: JSON.stringify({ update: chunk }) },
+      30000,
+    );
+    if (res.ok) {
+      updated += chunk.length;
+    } else {
+      errors.push(res.data?.message || `products/batch HTTP ${res.status}`);
+    }
+  }
+
+  for (const [parentWooId, varList] of variationsByParent.entries()) {
+    for (let i = 0; i < varList.length; i += CHUNK_SIZE) {
+      const chunk = varList.slice(i, i + CHUNK_SIZE);
+      const url = buildAuthWooUrl(wooUrl, `products/${parentWooId}/variations/batch`, consumerKey, consumerSecret);
+      const res = await wooFetch(
+        url,
+        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify({ update: chunk }) },
+        30000,
+      );
+      if (res.ok) {
+        updated += chunk.length;
+      } else {
+        errors.push(`Parent ${parentWooId}: ${res.data?.message || `HTTP ${res.status}`}`);
+      }
+    }
+  }
+
+  return { success: errors.length === 0, updated, errors };
+}
