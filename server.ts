@@ -26011,9 +26011,7 @@ async function startServer() {
   });
 
   const buildWooProxyImageUrl = (req: any) => {
-    const host = String(req.get("x-forwarded-host") || req.get("host") || "").trim();
-    const proto = String(req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim();
-    const origin = host ? `${proto}://${host}` : APP_BASE_URL;
+    const origin = APP_BASE_URL || "https://quanly.linhkienamthanh.net";
     return (rawUrl: string) => {
       const clean = String(rawUrl || "").trim();
       if (!clean) return "";

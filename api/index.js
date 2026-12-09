@@ -114,6 +114,41 @@ export default async function handler(req, res) {
     );
   }
 
+  // Dynamic: GET /api/public/woo-image/:fileName — proxy ảnh Shopee trực tiếp trên Vercel (tránh lỗi loopback cPanel & giữ nguyên binary)
+  if (route.startsWith('public/woo-image/')) {
+    try {
+      const encoded = String(req.query?.u || '').trim();
+      if (!encoded) return res.status(400).send('missing u');
+      const targetUrl = Buffer.from(encoded, 'base64url').toString('utf8');
+      if (
+        !/^https:\/\/cf\.shopee\.vn\/file\/|^https:\/\/down-vn\.img\.susercontent\.com\/|^https:\/\/[a-z0-9.-]+\.susercontent\.com\//i.test(
+          targetUrl,
+        )
+      ) {
+        return res.status(403).send('forbidden image host');
+      }
+      const upstream = await fetch(targetUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+          Referer: 'https://shopee.vn/',
+        },
+      });
+      if (!upstream.ok) {
+        return res.status(upstream.status).send('upstream error');
+      }
+      const rawCt = String(upstream.headers.get('content-type') || 'image/jpeg').toLowerCase();
+      const ct = rawCt.startsWith('image/') ? rawCt : 'image/jpeg';
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.status(200).send(buf);
+    } catch {
+      return res.status(502).send('image proxy error');
+    }
+  }
+
   // Dynamic: POST /api/orders/:id/hand-over-carrier
   // bulk: orders/hand-over-carrier/bulk đã map LOCAL_ROUTES; tránh bắt nhầm :id=hand-over-carrier
   const handOverMatch = route.match(/^orders\/([^/]+)\/hand-over-carrier$/);

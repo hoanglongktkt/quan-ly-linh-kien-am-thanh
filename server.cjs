@@ -77396,11 +77396,23 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     const endpoint = wooId ? `products/${wooId}` : "products";
     const method = wooId ? "PUT" : "POST";
     const url2 = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
-    const res = await wooFetch(
+    let res = await wooFetch(
       url2,
       { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
       45e3
     );
+    if (!res.ok && simplePayload.images?.length) {
+      const msg = String(res.data?.message || "");
+      if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+        const noImgPayload = { ...simplePayload };
+        delete noImgPayload.images;
+        res = await wooFetch(
+          url2,
+          { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          45e3
+        );
+      }
+    }
     if (!res.ok) {
       const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
       return { success: false, message: `WooCommerce l\u1ED7i (${method} ${endpoint}): ${errMsg}` };
@@ -77427,11 +77439,23 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const parentEndpoint = wooId ? `products/${wooId}` : "products";
   const parentMethod = wooId ? "PUT" : "POST";
   const parentUrl = buildAuthWooUrl(wooUrl, parentEndpoint, consumerKey, consumerSecret);
-  const parentRes = await wooFetch(
+  let parentRes = await wooFetch(
     parentUrl,
     { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
     45e3
   );
+  if (!parentRes.ok && variablePayload.images?.length) {
+    const msg = String(parentRes.data?.message || "");
+    if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+      const noImgPayload = { ...variablePayload };
+      delete noImgPayload.images;
+      parentRes = await wooFetch(
+        parentUrl,
+        { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+        45e3
+      );
+    }
+  }
   if (!parentRes.ok || !parentRes.data?.id) {
     const errMsg = parentRes.data?.message || parentRes.data?.code || `HTTP ${parentRes.status}`;
     return { success: false, message: `WooCommerce l\u1ED7i t\u1EA1o s\u1EA3n ph\u1EA9m cha: ${errMsg}` };
@@ -163020,9 +163044,7 @@ async function startServer() {
     }
   });
   const buildWooProxyImageUrl = (req) => {
-    const host = String(req.get("x-forwarded-host") || req.get("host") || "").trim();
-    const proto = String(req.get("x-forwarded-proto") || req.protocol || "https").split(",")[0].trim();
-    const origin2 = host ? `${proto}://${host}` : APP_BASE_URL4;
+    const origin2 = APP_BASE_URL4 || "https://quanly.linhkienamthanh.net";
     return (rawUrl) => {
       const clean = String(rawUrl || "").trim();
       if (!clean) return "";

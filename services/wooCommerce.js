@@ -889,11 +889,23 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     const endpoint = wooId ? `products/${wooId}` : "products";
     const method = wooId ? "PUT" : "POST";
     const url = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
-    const res = await wooFetch(
+    let res = await wooFetch(
       url,
       { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
       45000,
     );
+    if (!res.ok && simplePayload.images?.length) {
+      const msg = String(res.data?.message || "");
+      if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+        const noImgPayload = { ...simplePayload };
+        delete noImgPayload.images;
+        res = await wooFetch(
+          url,
+          { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          45000,
+        );
+      }
+    }
     if (!res.ok) {
       const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
       return { success: false, message: `WooCommerce lỗi (${method} ${endpoint}): ${errMsg}` };
@@ -924,11 +936,23 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const parentEndpoint = wooId ? `products/${wooId}` : "products";
   const parentMethod = wooId ? "PUT" : "POST";
   const parentUrl = buildAuthWooUrl(wooUrl, parentEndpoint, consumerKey, consumerSecret);
-  const parentRes = await wooFetch(
+  let parentRes = await wooFetch(
     parentUrl,
     { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
     45000,
   );
+  if (!parentRes.ok && variablePayload.images?.length) {
+    const msg = String(parentRes.data?.message || "");
+    if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+      const noImgPayload = { ...variablePayload };
+      delete noImgPayload.images;
+      parentRes = await wooFetch(
+        parentUrl,
+        { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+        45000,
+      );
+    }
+  }
   if (!parentRes.ok || !parentRes.data?.id) {
     const errMsg = parentRes.data?.message || parentRes.data?.code || `HTTP ${parentRes.status}`;
     return { success: false, message: `WooCommerce lỗi tạo sản phẩm cha: ${errMsg}` };
