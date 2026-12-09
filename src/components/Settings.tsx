@@ -583,7 +583,10 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
     if (!wooSyncJob?.running) return;
     const timer = window.setInterval(async () => {
       try {
-        const res = await apiFetch('/api/woocommerce/products/sync-status');
+        const token = localStorage.getItem('admin_token');
+        const res = await apiFetch('/api/woocommerce/products/sync-status', {
+          headers: { Authorization: token ? `Bearer ${token}` : '' },
+        });
         const data = await parseJsonResponse<any>(res);
         if (data?.success) {
           setWooSyncJob(data);
@@ -628,8 +631,13 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
     }
     setIsDraftingWoo(true);
     try {
+      const token = localStorage.getItem('admin_token');
       const res = await apiFetch('/api/woocommerce/products/draft-all', {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
         body: JSON.stringify({}),
       });
       const data = await parseJsonResponse<any>(res);
@@ -651,8 +659,13 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
       return;
     }
     try {
+      const token = localStorage.getItem('admin_token');
       const res = await apiFetch('/api/woocommerce/products/full-sync', {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
         body: JSON.stringify({ forceResync, pricingConfig: wooSyncConfig }),
       });
       const data = await parseJsonResponse<any>(res);
