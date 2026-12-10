@@ -1164,6 +1164,30 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     }
   }
 
+  // Fetch existing variations on this parent product so we update instead of creating duplicate SKUs
+  const existingVarBySku = new Map();
+  const existingVarByOpts = new Map();
+  try {
+    const existingVarsUrl = buildAuthWooUrl(wooUrl, `products/${wooId}/variations`, consumerKey, consumerSecret, {
+      per_page: 100,
+      _fields: "id,sku,attributes",
+    });
+    const existingVarsRes = await wooFetch(existingVarsUrl, { method: "GET", headers: { Authorization: auth } }, 20000);
+    if (existingVarsRes.ok && Array.isArray(existingVarsRes.data)) {
+      for (const v of existingVarsRes.data) {
+        if (!v?.id) continue;
+        const vSku = String(v.sku || "").trim();
+        if (vSku) existingVarBySku.set(vSku, String(v.id));
+        const optKey = Array.isArray(v.attributes)
+          ? v.attributes.map((a) => String(a?.option || "").trim().toLowerCase()).join("|")
+          : "";
+        if (optKey) existingVarByOpts.set(optKey, String(v.id));
+      }
+    }
+  } catch {
+    /* ignore lookup error */
+  }
+
   // Build variation batch items
   const variationIds = {};
   const toCreate = [];
@@ -1188,8 +1212,9 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       }
     }
 
+    const childSku = String(child?.sku || "").trim();
     const varPayload = {
-      ...(child?.sku ? { sku: String(child.sku).trim() } : {}),
+      ...(childSku ? { sku: childSku } : {}),
       regular_price: regularPrice,
       sale_price: salePrice,
       manage_stock: true,
@@ -1199,7 +1224,11 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       ...(childImage ? { image: childImage } : {}),
     };
 
-    const existingVarId = String(child?.wooVariationId || "").trim();
+    const optKey = varAttrs.map((a) => String(a.option || "").trim().toLowerCase()).join("|");
+    const existingVarId =
+      String(child?.wooVariationId || "").trim() ||
+      (childSku ? existingVarBySku.get(childSku) || "" : "") ||
+      (optKey ? existingVarByOpts.get(optKey) || "" : "");
     if (existingVarId) {
       toUpdate.push({ child, payload: { id: Number(existingVarId), ...varPayload } });
     } else {
@@ -1297,6 +1326,33 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
               varErrors.push(item.error?.message || "Lỗi cập nhật biến thể");
             }
           });
+        }
+        // Final fallback: if any variations still failed SKU uniqueness (e.g. locked by an un-deletable product), create without SKU
+        const stillFailed = [
+          ...retryCreate.filter((_, idx) => retryRes.data?.create?.[idx]?.error),
+        ];
+        if (stillFailed.length > 0) {
+          const noSkuBody = {
+            create: stillFailed.map((x) => {
+              const p = { ...x.payload };
+              delete p.sku;
+              return p;
+            }),
+          };
+          const noSkuRes = await wooFetch(
+            batchUrl,
+            { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(noSkuBody) },
+            60000,
+          );
+          if (noSkuRes.ok) {
+            (noSkuRes.data?.create || []).forEach((item, idx) => {
+              const targetChild = stillFailed[idx]?.child;
+              if (targetChild && item?.id && !item?.error) {
+                const key = String(targetChild.id || targetChild.sku || "").trim();
+                if (key) variationIds[key] = String(item.id);
+              }
+            });
+          }
         }
       }
       // Keep original varRes only for remaining non-SKU items if needed; skip duplicate processing below
