@@ -77930,6 +77930,37 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     type: "variable"
   };
 }
+async function resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children = []) {
+  const skuCandidates = [
+    String(product?.sku || "").trim(),
+    String(product?.parentSku || "").trim(),
+    ...children.slice(0, 3).map((c) => String(c?.sku || "").trim())
+  ].filter(Boolean);
+  for (const sku of [...new Set(skuCandidates)]) {
+    const found = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku, false);
+    if (!found?.id) continue;
+    if (found.parent_id && Number(found.parent_id) > 0) {
+      return String(found.parent_id);
+    }
+    return String(found.id);
+  }
+  const title = String(product?.title || product?.name || "").trim();
+  if (title) {
+    const searchUrl = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+      search: title,
+      status: "publish",
+      per_page: 10,
+      _fields: "id,name,sku,status"
+    });
+    const searchRes = await wooFetch(searchUrl, { method: "GET", headers: { Authorization: auth } }, 15e3);
+    if (searchRes.ok && Array.isArray(searchRes.data)) {
+      const normTitle = title.toLowerCase();
+      const exact = searchRes.data.find((p) => String(p?.name || "").trim().toLowerCase() === normTitle);
+      if (exact?.id) return String(exact.id);
+    }
+  }
+  return "";
+}
 async function updateWooProductImages(shopConfig, product, opts = {}) {
   const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
   if (!wooUrl || !consumerKey || !consumerSecret) {
@@ -77950,10 +77981,8 @@ async function updateWooProductImages(shopConfig, product, opts = {}) {
     return { success: false, skipped: true, message: "Kh\xF4ng c\xF3 URL \u1EA3nh h\u1EE3p l\u1EC7 \u0111\u1EC3 c\u1EADp nh\u1EADt" };
   }
   let wooId = String(product?.wooId || "").trim();
-  const lookupSku = String(product?.sku || product?.parentSku || "").trim();
-  if (!wooId && lookupSku) {
-    const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, lookupSku);
-    if (existing?.id) wooId = String(existing.id);
+  if (!wooId) {
+    wooId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
   }
   if (!wooId) {
     return { success: false, skipped: true, message: "S\u1EA3n ph\u1EA9m ch\u01B0a c\xF3 tr\xEAn WooCommerce" };
@@ -77966,41 +77995,59 @@ async function updateWooProductImages(shopConfig, product, opts = {}) {
   if (images.length === 0) {
     return { success: false, skipped: true, message: "Kh\xF4ng t\u1EA1o \u0111\u01B0\u1EE3c URL \u1EA3nh h\u1EE3p l\u1EC7" };
   }
-  const endpoint = `products/${wooId}`;
-  const url2 = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
-  let res = await wooFetch(
-    url2,
-    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ images }) },
-    6e4
-  );
-  if (!res.ok) {
-    const msg = String(res.data?.message || "");
-    if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-      const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
-      if (uploadedIds.length > 0) {
-        res = await wooFetch(
-          url2,
-          {
-            method: "PUT",
-            headers: { Authorization: auth },
-            body: JSON.stringify({
-              images: uploadedIds.map((id, position) => ({ id, position }))
-            })
-          },
-          6e4
-        );
+  const putImages = async (targetWooId) => {
+    const endpoint2 = `products/${targetWooId}`;
+    const url2 = buildAuthWooUrl(wooUrl, endpoint2, consumerKey, consumerSecret);
+    let res2 = await wooFetch(
+      url2,
+      { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ images }) },
+      6e4
+    );
+    if (!res2.ok) {
+      const msg = String(res2.data?.message || "");
+      if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+        const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+        if (uploadedIds.length > 0) {
+          res2 = await wooFetch(
+            url2,
+            {
+              method: "PUT",
+              headers: { Authorization: auth },
+              body: JSON.stringify({
+                images: uploadedIds.map((id, position) => ({ id, position }))
+              })
+            },
+            6e4
+          );
+        }
+        if (!res2.ok) {
+          const rawFallbackImages = uniqueUrls.map((src, position) => ({ src, position }));
+          res2 = await wooFetch(
+            url2,
+            {
+              method: "PUT",
+              headers: { Authorization: auth },
+              body: JSON.stringify({ images: rawFallbackImages })
+            },
+            6e4
+          );
+        }
       }
-      if (!res.ok) {
-        const rawFallbackImages = uniqueUrls.map((src, position) => ({ src, position }));
-        res = await wooFetch(
-          url2,
-          {
-            method: "PUT",
-            headers: { Authorization: auth },
-            body: JSON.stringify({ images: rawFallbackImages })
-          },
-          6e4
-        );
+    }
+    return { res: res2, endpoint: endpoint2 };
+  };
+  let { res, endpoint } = await putImages(wooId);
+  if (!res.ok) {
+    const code = String(res.data?.code || "");
+    const msg = String(res.data?.message || "");
+    const isInvalidId = res.status === 404 || /invalid_id/i.test(code) || /ID không hợp lệ|Invalid ID/i.test(msg);
+    if (isInvalidId) {
+      const resolvedId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
+      if (resolvedId && resolvedId !== wooId) {
+        wooId = resolvedId;
+        ({ res, endpoint } = await putImages(wooId));
+      } else if (!resolvedId) {
+        return { success: false, skipped: true, message: "S\u1EA3n ph\u1EA9m c\u0169 \u0111\xE3 b\u1ECB x\xF3a tr\xEAn WooCommerce (kh\xF4ng t\xECm th\u1EA5y SP m\u1EDBi)" };
       }
     }
   }
