@@ -143336,6 +143336,54 @@ function createWooCommerceProductSync(deps23) {
       activeJob.message = `Ki\u1EC3m tra danh m\u1EE5c "${pricingConfig.defaultCategoryName}" tr\xEAn WooCommerce...`;
       const categoryId = await ensureWooCategory(shop, pricingConfig.defaultCategoryName);
       const categoryIds = categoryId ? [categoryId] : [];
+      if (typeof deps23.fetchShopeeImagesByItemIds === "function" && !cancelRequested) {
+        const itemIdByProduct = /* @__PURE__ */ new Map();
+        const missingItemIds = [];
+        for (const p of candidates) {
+          const existingImgs = Array.isArray(p?.images) ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())) : [];
+          if (existingImgs.length > 1) continue;
+          const itemId = String(
+            p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || ""
+          ).trim();
+          if (/^\d+$/.test(itemId)) {
+            if (!itemIdByProduct.has(itemId)) {
+              itemIdByProduct.set(itemId, []);
+              missingItemIds.push(itemId);
+            }
+            itemIdByProduct.get(itemId).push(p);
+          }
+        }
+        if (missingItemIds.length > 0) {
+          activeJob.phase = "images";
+          activeJob.message = `\u0110ang l\u1EA5y \u0111\u1EE7 b\u1ED9 \u1EA3nh Shopee cho ${missingItemIds.length} s\u1EA3n ph\u1EA9m...`;
+          try {
+            const imagesMap = await deps23.fetchShopeeImagesByItemIds(missingItemIds);
+            if (imagesMap && typeof imagesMap === "object") {
+              for (const [iid, urls] of Object.entries(imagesMap)) {
+                if (!Array.isArray(urls) || urls.length === 0) continue;
+                const targets = itemIdByProduct.get(iid) || [];
+                for (const prod of targets) {
+                  const mergedImgs = [
+                    ...new Set([
+                      ...urls,
+                      ...Array.isArray(prod.images) ? prod.images : [],
+                      prod.imageUrl,
+                      prod.avatarUrl
+                    ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())))
+                  ];
+                  if (mergedImgs.length > 0) {
+                    prod.images = mergedImgs;
+                    if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
+                    if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
+                  }
+                }
+              }
+            }
+          } catch (imgErr) {
+            console.warn("[WooSync] Kh\xF4ng l\u1EA5y th\xEAm \u0111\u01B0\u1EE3c \u1EA3nh Shopee:", imgErr?.message || imgErr);
+          }
+        }
+      }
       activeJob.phase = "syncing";
       const SAVE_BATCH_SIZE = 10;
       const dirtyRows = [];
@@ -152735,6 +152783,7 @@ function mergeShopeeRowPreservingLocal(existing, incoming) {
     weight: existing.weight ?? incoming.weight,
     unit: existing.unit ?? incoming.unit,
     description: existing.description || incoming.description,
+    images: Array.isArray(incoming.images) && incoming.images.length > 0 ? incoming.images : Array.isArray(existing.images) && existing.images.length > 0 ? existing.images : void 0,
     wooId: existing.wooId ?? incoming.wooId,
     wooVariationId: existing.wooVariationId ?? incoming.wooVariationId,
     wooLastSyncedAt: existing.wooLastSyncedAt ?? incoming.wooLastSyncedAt,
@@ -163544,10 +163593,40 @@ async function startServer() {
   app.post("/api/woocommerce/orders/sync", authMiddleware, syncWooCommerceOrders);
   app.post("/api/woocommerce/orders/update-status", authMiddleware, updateWooCommerceOrderStatus);
   app.get("/api/woocommerce/test-connection", authMiddleware, testWooCommerceConnectionHandler);
+  const fetchShopeeImagesByItemIds = async (itemIds) => {
+    const out = {};
+    const remaining = new Set(
+      (Array.isArray(itemIds) ? itemIds : []).map((id) => toShopeeId(id) || String(id || "").trim()).filter((id) => /^\d+$/.test(id))
+    );
+    if (remaining.size === 0) return out;
+    const shopIds = listShopeeSyncShopIds();
+    for (const sid of shopIds) {
+      if (remaining.size === 0) break;
+      let accessToken = null;
+      try {
+        accessToken = await getValidShopeeAccessToken(sid);
+      } catch {
+        accessToken = null;
+      }
+      if (!accessToken) continue;
+      const items = await fetchShopeeBaseItemsByIds(sid, accessToken, [...remaining]);
+      for (const item of items) {
+        const iid = toShopeeId(item?.item_id) || String(item?.item_id || "").trim();
+        if (!iid) continue;
+        const urls = getItemImageUrls(item);
+        if (urls.length > 0) {
+          out[iid] = urls;
+          remaining.delete(iid);
+        }
+      }
+    }
+    return out;
+  };
   const wooProductSync = createWooCommerceProductSync({
     loadChannelSettings,
     loadProducts,
-    upsertProducts: upsertProductsToStoreAsync
+    upsertProducts: upsertProductsToStoreAsync,
+    fetchShopeeImagesByItemIds
   });
   wooProductSyncRef = wooProductSync;
   app.get("/api/public/woo-image/:fileName", async (req, res) => {
@@ -163585,7 +163664,8 @@ async function startServer() {
       if (!clean) return "";
       if (/^https:\/\/cf\.shopee\.vn\/file\/|^https:\/\/[a-z0-9.-]+\.susercontent\.com\//i.test(clean)) {
         const token = Buffer.from(clean, "utf8").toString("base64url");
-        return `${origin2.replace(/\/$/, "")}/api/public/woo-image/shopee.jpg?u=${token}`;
+        const hash2 = import_crypto6.default.createHash("sha1").update(clean).digest("hex").slice(0, 12);
+        return `${origin2.replace(/\/$/, "")}/api/public/woo-image/shopee-${hash2}.jpg?u=${token}`;
       }
       return clean;
     };

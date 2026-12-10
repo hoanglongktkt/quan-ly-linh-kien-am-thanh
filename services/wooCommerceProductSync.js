@@ -319,6 +319,58 @@ export function createWooCommerceProductSync(deps) {
       const categoryId = await ensureWooCategory(shop, pricingConfig.defaultCategoryName);
       const categoryIds = categoryId ? [categoryId] : [];
 
+      // Bổ sung bộ ảnh gallery từ Shopee cho các sản phẩm trong OMS chưa có đủ ảnh (>1 ảnh)
+      if (typeof deps.fetchShopeeImagesByItemIds === "function" && !cancelRequested) {
+        const itemIdByProduct = new Map();
+        const missingItemIds = [];
+        for (const p of candidates) {
+          const existingImgs = Array.isArray(p?.images)
+            ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
+            : [];
+          if (existingImgs.length > 1) continue;
+          const itemId = String(
+            p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || "",
+          ).trim();
+          if (/^\d+$/.test(itemId)) {
+            if (!itemIdByProduct.has(itemId)) {
+              itemIdByProduct.set(itemId, []);
+              missingItemIds.push(itemId);
+            }
+            itemIdByProduct.get(itemId).push(p);
+          }
+        }
+        if (missingItemIds.length > 0) {
+          activeJob.phase = "images";
+          activeJob.message = `Đang lấy đủ bộ ảnh Shopee cho ${missingItemIds.length} sản phẩm...`;
+          try {
+            const imagesMap = await deps.fetchShopeeImagesByItemIds(missingItemIds);
+            if (imagesMap && typeof imagesMap === "object") {
+              for (const [iid, urls] of Object.entries(imagesMap)) {
+                if (!Array.isArray(urls) || urls.length === 0) continue;
+                const targets = itemIdByProduct.get(iid) || [];
+                for (const prod of targets) {
+                  const mergedImgs = [
+                    ...new Set([
+                      ...urls,
+                      ...(Array.isArray(prod.images) ? prod.images : []),
+                      prod.imageUrl,
+                      prod.avatarUrl,
+                    ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))),
+                  ];
+                  if (mergedImgs.length > 0) {
+                    prod.images = mergedImgs;
+                    if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
+                    if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
+                  }
+                }
+              }
+            }
+          } catch (imgErr) {
+            console.warn("[WooSync] Không lấy thêm được ảnh Shopee:", imgErr?.message || imgErr);
+          }
+        }
+      }
+
       activeJob.phase = "syncing";
       const SAVE_BATCH_SIZE = 10;
       const dirtyRows = [];

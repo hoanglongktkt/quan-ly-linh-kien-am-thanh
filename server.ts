@@ -10904,6 +10904,12 @@ function mergeShopeeRowPreservingLocal(existing: any, incoming: any): any {
     weight: existing.weight ?? incoming.weight,
     unit: existing.unit ?? incoming.unit,
     description: existing.description || incoming.description,
+    images:
+      Array.isArray(incoming.images) && incoming.images.length > 0
+        ? incoming.images
+        : Array.isArray(existing.images) && existing.images.length > 0
+          ? existing.images
+          : undefined,
     wooId: existing.wooId ?? incoming.wooId,
     wooVariationId: existing.wooVariationId ?? incoming.wooVariationId,
     wooLastSyncedAt: existing.wooLastSyncedAt ?? incoming.wooLastSyncedAt,
@@ -25983,10 +25989,46 @@ async function startServer() {
   app.get("/api/woocommerce/test-connection", authMiddleware, testWooCommerceConnectionHandler);
 
   // --- WooCommerce products sync (Shopee -> WooCommerce) ----------------------
+  // Bổ sung đầy đủ bộ ảnh gallery (image_url_list) từ Shopee cho các SP trong OMS chưa có mảng images
+  const fetchShopeeImagesByItemIds = async (itemIds: string[]): Promise<Record<string, string[]>> => {
+    const out: Record<string, string[]> = {};
+    const remaining = new Set(
+      (Array.isArray(itemIds) ? itemIds : [])
+        .map((id) => toShopeeId(id) || String(id || "").trim())
+        .filter((id) => /^\d+$/.test(id))
+    );
+    if (remaining.size === 0) return out;
+
+    const shopIds = listShopeeSyncShopIds();
+    for (const sid of shopIds) {
+      if (remaining.size === 0) break;
+      let accessToken: string | null = null;
+      try {
+        accessToken = await getValidShopeeAccessToken(sid);
+      } catch {
+        accessToken = null;
+      }
+      if (!accessToken) continue;
+
+      const items = await fetchShopeeBaseItemsByIds(sid, accessToken, [...remaining]);
+      for (const item of items) {
+        const iid = toShopeeId(item?.item_id) || String(item?.item_id || "").trim();
+        if (!iid) continue;
+        const urls = getItemImageUrls(item);
+        if (urls.length > 0) {
+          out[iid] = urls;
+          remaining.delete(iid);
+        }
+      }
+    }
+    return out;
+  };
+
   const wooProductSync = createWooCommerceProductSync({
     loadChannelSettings,
     loadProducts,
     upsertProducts: upsertProductsToStoreAsync,
+    fetchShopeeImagesByItemIds,
   });
   wooProductSyncRef = wooProductSync;
 
@@ -26027,7 +26069,9 @@ async function startServer() {
       if (!clean) return "";
       if (/^https:\/\/cf\.shopee\.vn\/file\/|^https:\/\/[a-z0-9.-]+\.susercontent\.com\//i.test(clean)) {
         const token = Buffer.from(clean, "utf8").toString("base64url");
-        return `${origin.replace(/\/$/, "")}/api/public/woo-image/shopee.jpg?u=${token}`;
+        // Đặt tên file riêng theo hash URL để WordPress không gộp trùng nhiều ảnh trong cùng gallery
+        const hash = crypto.createHash("sha1").update(clean).digest("hex").slice(0, 12);
+        return `${origin.replace(/\/$/, "")}/api/public/woo-image/shopee-${hash}.jpg?u=${token}`;
       }
       return clean;
     };
