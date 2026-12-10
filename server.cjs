@@ -76727,6 +76727,7 @@ __export(wooCommerce_exports, {
   resolveWooCredentials: () => resolveWooCredentials,
   testWooCommerceConnection: () => testWooCommerceConnection,
   updateWooOrderStatus: () => updateWooOrderStatus,
+  updateWooProductImages: () => updateWooProductImages,
   updateWooProductStockPrice: () => updateWooProductStockPrice,
   upsertShopeeProductToWoo: () => upsertShopeeProductToWoo
 });
@@ -77927,6 +77928,91 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     wooId,
     variationIds,
     type: "variable"
+  };
+}
+async function updateWooProductImages(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const transformImageUrl = opts.transformImageUrl;
+  const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
+  const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
+  const rawUrls = [
+    ...Array.isArray(product?.images) ? product.images : [],
+    product?.imageUrl,
+    product?.avatarUrl,
+    ...childUrls
+  ].map((u) => typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()).filter((u) => /^https?:\/\//i.test(u));
+  const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
+  if (uniqueUrls.length === 0) {
+    return { success: false, skipped: true, message: "Kh\xF4ng c\xF3 URL \u1EA3nh h\u1EE3p l\u1EC7 \u0111\u1EC3 c\u1EADp nh\u1EADt" };
+  }
+  let wooId = String(product?.wooId || "").trim();
+  const lookupSku = String(product?.sku || product?.parentSku || "").trim();
+  if (!wooId && lookupSku) {
+    const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, lookupSku);
+    if (existing?.id) wooId = String(existing.id);
+  }
+  if (!wooId) {
+    return { success: false, skipped: true, message: "S\u1EA3n ph\u1EA9m ch\u01B0a c\xF3 tr\xEAn WooCommerce" };
+  }
+  const images = [];
+  uniqueUrls.forEach((src, position) => {
+    const mapped = resolveWooImageSrc(src, transformImageUrl);
+    if (mapped) images.push({ src: mapped, position });
+  });
+  if (images.length === 0) {
+    return { success: false, skipped: true, message: "Kh\xF4ng t\u1EA1o \u0111\u01B0\u1EE3c URL \u1EA3nh h\u1EE3p l\u1EC7" };
+  }
+  const endpoint = `products/${wooId}`;
+  const url2 = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
+  let res = await wooFetch(
+    url2,
+    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ images }) },
+    6e4
+  );
+  if (!res.ok) {
+    const msg = String(res.data?.message || "");
+    if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+      if (uploadedIds.length > 0) {
+        res = await wooFetch(
+          url2,
+          {
+            method: "PUT",
+            headers: { Authorization: auth },
+            body: JSON.stringify({
+              images: uploadedIds.map((id, position) => ({ id, position }))
+            })
+          },
+          6e4
+        );
+      }
+      if (!res.ok) {
+        const rawFallbackImages = uniqueUrls.map((src, position) => ({ src, position }));
+        res = await wooFetch(
+          url2,
+          {
+            method: "PUT",
+            headers: { Authorization: auth },
+            body: JSON.stringify({ images: rawFallbackImages })
+          },
+          6e4
+        );
+      }
+    }
+  }
+  if (!res.ok) {
+    const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
+    return { success: false, message: `WooCommerce l\u1ED7i c\u1EADp nh\u1EADt \u1EA3nh (PUT ${endpoint}): ${errMsg}` };
+  }
+  const savedImages = Array.isArray(res.data?.images) ? res.data.images : [];
+  return {
+    success: true,
+    wooId: String(res.data?.id || wooId),
+    imageCount: savedImages.length || images.length
   };
 }
 async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig = {}) {
@@ -143330,60 +143416,175 @@ function createWooCommerceProductSync(deps23) {
     });
     return { success: true, started: true, status: getStatus() };
   }
+  async function enrichMissingShopeeImages(candidates) {
+    if (typeof deps23.fetchShopeeImagesByItemIds !== "function" || cancelRequested) return;
+    const itemIdByProduct = /* @__PURE__ */ new Map();
+    const missingItemIds = [];
+    for (const p of candidates) {
+      const existingImgs = Array.isArray(p?.images) ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())) : [];
+      if (existingImgs.length > 1) continue;
+      const itemId = String(
+        p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || ""
+      ).trim();
+      if (/^\d+$/.test(itemId)) {
+        if (!itemIdByProduct.has(itemId)) {
+          itemIdByProduct.set(itemId, []);
+          missingItemIds.push(itemId);
+        }
+        itemIdByProduct.get(itemId).push(p);
+      }
+    }
+    if (missingItemIds.length === 0) return;
+    activeJob.phase = "images";
+    activeJob.message = `\u0110ang l\u1EA5y \u0111\u1EE7 b\u1ED9 \u1EA3nh Shopee cho ${missingItemIds.length} s\u1EA3n ph\u1EA9m...`;
+    try {
+      const imagesMap = await deps23.fetchShopeeImagesByItemIds(missingItemIds);
+      if (imagesMap && typeof imagesMap === "object") {
+        for (const [iid, urls] of Object.entries(imagesMap)) {
+          if (!Array.isArray(urls) || urls.length === 0) continue;
+          const targets = itemIdByProduct.get(iid) || [];
+          for (const prod of targets) {
+            const mergedImgs = [
+              ...new Set([
+                ...urls,
+                ...Array.isArray(prod.images) ? prod.images : [],
+                prod.imageUrl,
+                prod.avatarUrl
+              ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())))
+            ];
+            if (mergedImgs.length > 0) {
+              prod.images = mergedImgs;
+              if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
+              if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
+            }
+          }
+        }
+      }
+    } catch (imgErr) {
+      console.warn("[WooSync] Kh\xF4ng l\u1EA5y th\xEAm \u0111\u01B0\u1EE3c \u1EA3nh Shopee:", imgErr?.message || imgErr);
+    }
+  }
+  async function startImagesSync(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "M\u1ED9t ti\u1EBFn tr\xECnh \u0111\u1ED3ng b\u1ED9 WooCommerce \u0111ang ch\u1EA1y." };
+    }
+    const { shop } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, message: "Ch\u01B0a k\u1EBFt n\u1ED1i shop WooCommerce n\xE0o." };
+    }
+    const onlyShopee = opts.onlyShopee !== false;
+    const allProducts = await deps23.loadProducts();
+    const filtered = allProducts.filter((p) => {
+      if (!p) return false;
+      if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
+      return true;
+    });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => Boolean(p?.wooId || p?.sku || p?.parentSku));
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "starting",
+      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: candidates.length,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: groupedAll.length - candidates.length,
+      errors: [],
+      message: `Chu\u1EA9n b\u1ECB c\u1EADp nh\u1EADt th\xEAm \u1EA3nh cho ${candidates.length} s\u1EA3n ph\u1EA9m tr\xEAn ${shop.shopName}...`
+    };
+    setImmediate(() => {
+      void runImagesSyncJob(shop, candidates, opts.transformImageUrl).catch((err) => {
+        if (activeJob) {
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+          activeJob.message = err?.message || "C\u1EADp nh\u1EADt \u1EA3nh WooCommerce l\u1ED7i.";
+        }
+      });
+    });
+    return { success: true, started: true, status: getStatus() };
+  }
+  async function runImagesSyncJob(shop, candidates, transformImageUrl) {
+    try {
+      await enrichMissingShopeeImages(candidates);
+      activeJob.phase = "syncing";
+      const SAVE_BATCH_SIZE = 10;
+      const dirtyRows = [];
+      for (let i2 = 0; i2 < candidates.length; i2++) {
+        if (cancelRequested) {
+          if (dirtyRows.length > 0) {
+            await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+          }
+          activeJob.running = false;
+          activeJob.phase = "stopped";
+          activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+          activeJob.message = `\u0110\xE3 d\u1EEBng c\u1EADp nh\u1EADt \u1EA3nh \u1EDF ${activeJob.processed}/${candidates.length} (OK: ${activeJob.succeeded}, B\u1ECF qua: ${activeJob.skipped}, L\u1ED7i: ${activeJob.failed}).`;
+          return;
+        }
+        const product = candidates[i2];
+        activeJob.message = `\u0110ang c\u1EADp nh\u1EADt \u1EA3nh (${i2 + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
+        try {
+          const res = await updateWooProductImages(shop, product, { transformImageUrl });
+          if (res.success && res.wooId) {
+            dirtyRows.push({
+              ...product,
+              wooId: String(res.wooId),
+              channels: [.../* @__PURE__ */ new Set([...Array.isArray(product.channels) ? product.channels : [], "woocommerce"])]
+            });
+            activeJob.succeeded++;
+          } else if (res.skipped) {
+            activeJob.skipped++;
+          } else {
+            activeJob.failed++;
+            if (activeJob.errors.length < 30) {
+              activeJob.errors.push({
+                sku: product.sku || product.id,
+                title: product.title || "",
+                message: res.message || "L\u1ED7i c\u1EADp nh\u1EADt \u1EA3nh"
+              });
+            }
+          }
+        } catch (err) {
+          activeJob.failed++;
+          if (activeJob.errors.length < 30) {
+            activeJob.errors.push({
+              sku: product.sku || product.id,
+              title: product.title || "",
+              message: err?.message || String(err)
+            });
+          }
+        }
+        activeJob.processed++;
+        if (dirtyRows.length >= SAVE_BATCH_SIZE) {
+          await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+        }
+        await sleep(180);
+      }
+      if (dirtyRows.length > 0) {
+        await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+      }
+      activeJob.running = false;
+      activeJob.phase = "done";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = `Ho\xE0n t\u1EA5t c\u1EADp nh\u1EADt \u1EA3nh: ${activeJob.succeeded}/${candidates.length} th\xE0nh c\xF4ng, ${activeJob.skipped} b\u1ECF qua, ${activeJob.failed} l\u1ED7i.`;
+    } catch (err) {
+      activeJob.running = false;
+      activeJob.phase = "error";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = err?.message || "L\u1ED7i c\u1EADp nh\u1EADt \u1EA3nh WooCommerce.";
+    }
+  }
   async function runFullSyncJob(shop, pricingConfig, candidates, forceResync, transformImageUrl) {
     try {
       activeJob.phase = "category";
       activeJob.message = `Ki\u1EC3m tra danh m\u1EE5c "${pricingConfig.defaultCategoryName}" tr\xEAn WooCommerce...`;
       const categoryId = await ensureWooCategory(shop, pricingConfig.defaultCategoryName);
       const categoryIds = categoryId ? [categoryId] : [];
-      if (typeof deps23.fetchShopeeImagesByItemIds === "function" && !cancelRequested) {
-        const itemIdByProduct = /* @__PURE__ */ new Map();
-        const missingItemIds = [];
-        for (const p of candidates) {
-          const existingImgs = Array.isArray(p?.images) ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())) : [];
-          if (existingImgs.length > 1) continue;
-          const itemId = String(
-            p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || ""
-          ).trim();
-          if (/^\d+$/.test(itemId)) {
-            if (!itemIdByProduct.has(itemId)) {
-              itemIdByProduct.set(itemId, []);
-              missingItemIds.push(itemId);
-            }
-            itemIdByProduct.get(itemId).push(p);
-          }
-        }
-        if (missingItemIds.length > 0) {
-          activeJob.phase = "images";
-          activeJob.message = `\u0110ang l\u1EA5y \u0111\u1EE7 b\u1ED9 \u1EA3nh Shopee cho ${missingItemIds.length} s\u1EA3n ph\u1EA9m...`;
-          try {
-            const imagesMap = await deps23.fetchShopeeImagesByItemIds(missingItemIds);
-            if (imagesMap && typeof imagesMap === "object") {
-              for (const [iid, urls] of Object.entries(imagesMap)) {
-                if (!Array.isArray(urls) || urls.length === 0) continue;
-                const targets = itemIdByProduct.get(iid) || [];
-                for (const prod of targets) {
-                  const mergedImgs = [
-                    ...new Set([
-                      ...urls,
-                      ...Array.isArray(prod.images) ? prod.images : [],
-                      prod.imageUrl,
-                      prod.avatarUrl
-                    ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim())))
-                  ];
-                  if (mergedImgs.length > 0) {
-                    prod.images = mergedImgs;
-                    if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
-                    if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
-                  }
-                }
-              }
-            }
-          } catch (imgErr) {
-            console.warn("[WooSync] Kh\xF4ng l\u1EA5y th\xEAm \u0111\u01B0\u1EE3c \u1EA3nh Shopee:", imgErr?.message || imgErr);
-          }
-        }
-      }
+      await enrichMissingShopeeImages(candidates);
       activeJob.phase = "syncing";
       const SAVE_BATCH_SIZE = 10;
       const dirtyRows = [];
@@ -143506,6 +143707,7 @@ function createWooCommerceProductSync(deps23) {
     stopFullSync,
     draftOldProducts,
     startFullSync,
+    startImagesSync,
     syncChangedStockPrices
   };
 }
@@ -163690,6 +163892,18 @@ async function startServer() {
       return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
     } catch (err) {
       return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i kh\u1EDFi ch\u1EA1y \u0111\u1ED3ng b\u1ED9 WooCommerce" });
+    }
+  });
+  app.post("/api/woocommerce/products/sync-images", authMiddleware, async (req, res) => {
+    try {
+      const result = await wooProductSync.startImagesSync({
+        shopId: req.body?.shopId,
+        onlyShopee: req.body?.onlyShopee !== false,
+        transformImageUrl: buildWooProxyImageUrl(req)
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i kh\u1EDFi ch\u1EA1y c\u1EADp nh\u1EADt \u1EA3nh WooCommerce" });
     }
   });
   app.post("/api/woocommerce/products/stop-sync", authMiddleware, (_req, res) => {

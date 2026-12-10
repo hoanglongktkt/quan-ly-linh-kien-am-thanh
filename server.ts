@@ -26101,6 +26101,19 @@ async function startServer() {
     }
   });
 
+  app.post("/api/woocommerce/products/sync-images", authMiddleware, async (req: any, res: any) => {
+    try {
+      const result = await wooProductSync.startImagesSync({
+        shopId: req.body?.shopId,
+        onlyShopee: req.body?.onlyShopee !== false,
+        transformImageUrl: buildWooProxyImageUrl(req),
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || "Lỗi khởi chạy cập nhật ảnh WooCommerce" });
+    }
+  });
+
   app.post("/api/woocommerce/products/stop-sync", authMiddleware, (_req: any, res: any) => {
     return res.status(200).json(wooProductSync.stopFullSync());
   });

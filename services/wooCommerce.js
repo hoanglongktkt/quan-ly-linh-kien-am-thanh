@@ -1494,6 +1494,111 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
 }
 
 /**
+ * Only update product gallery images on WooCommerce (does not touch price, stock, title, or variations).
+ */
+export async function updateWooProductImages(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thiếu thông tin kết nối WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const transformImageUrl = opts.transformImageUrl;
+  const children = Array.isArray(product?.children) && product.children.length > 0
+    ? product.children
+    : Array.isArray(product?.children_models) && product.children_models.length > 0
+      ? product.children_models
+      : [];
+
+  const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
+  const rawUrls = [
+    ...(Array.isArray(product?.images) ? product.images : []),
+    product?.imageUrl,
+    product?.avatarUrl,
+    ...childUrls,
+  ]
+    .map((u) => (typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()))
+    .filter((u) => /^https?:\/\//i.test(u));
+
+  const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
+  if (uniqueUrls.length === 0) {
+    return { success: false, skipped: true, message: "Không có URL ảnh hợp lệ để cập nhật" };
+  }
+
+  let wooId = String(product?.wooId || "").trim();
+  const lookupSku = String(product?.sku || product?.parentSku || "").trim();
+  if (!wooId && lookupSku) {
+    const existing = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, lookupSku);
+    if (existing?.id) wooId = String(existing.id);
+  }
+  if (!wooId) {
+    return { success: false, skipped: true, message: "Sản phẩm chưa có trên WooCommerce" };
+  }
+
+  const images = [];
+  uniqueUrls.forEach((src, position) => {
+    const mapped = resolveWooImageSrc(src, transformImageUrl);
+    if (mapped) images.push({ src: mapped, position });
+  });
+  if (images.length === 0) {
+    return { success: false, skipped: true, message: "Không tạo được URL ảnh hợp lệ" };
+  }
+
+  const endpoint = `products/${wooId}`;
+  const url = buildAuthWooUrl(wooUrl, endpoint, consumerKey, consumerSecret);
+  let res = await wooFetch(
+    url,
+    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ images }) },
+    60000,
+  );
+
+  if (!res.ok) {
+    const msg = String(res.data?.message || "");
+    if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
+      // Fallback 1: upload trực tiếp lên WP Media Library để tránh lỗi WordPress tải URL từ xa
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+      if (uploadedIds.length > 0) {
+        res = await wooFetch(
+          url,
+          {
+            method: "PUT",
+            headers: { Authorization: auth },
+            body: JSON.stringify({
+              images: uploadedIds.map((id, position) => ({ id, position })),
+            }),
+          },
+          60000,
+        );
+      }
+      // Fallback 2: gửi URL ảnh gốc Shopee
+      if (!res.ok) {
+        const rawFallbackImages = uniqueUrls.map((src, position) => ({ src, position }));
+        res = await wooFetch(
+          url,
+          {
+            method: "PUT",
+            headers: { Authorization: auth },
+            body: JSON.stringify({ images: rawFallbackImages }),
+          },
+          60000,
+        );
+      }
+    }
+  }
+
+  if (!res.ok) {
+    const errMsg = res.data?.message || res.data?.code || `HTTP ${res.status}`;
+    return { success: false, message: `WooCommerce lỗi cập nhật ảnh (PUT ${endpoint}): ${errMsg}` };
+  }
+
+  const savedImages = Array.isArray(res.data?.images) ? res.data.images : [];
+  return {
+    success: true,
+    wooId: String(res.data?.id || wooId),
+    imageCount: savedImages.length || images.length,
+  };
+}
+
+/**
  * Fast batch stock & price update (no images) for simple products & variations.
  */
 export async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig = {}) {

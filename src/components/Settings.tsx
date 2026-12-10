@@ -683,6 +683,35 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
     }
   };
 
+  const handleStartWooImagesSync = async () => {
+    if (
+      !confirm(
+        'Hệ thống sẽ lấy đủ bộ ảnh gallery từ Shopee và chỉ cập nhật phần ảnh cho các sản phẩm đã có trên WooCommerce (giữ nguyên giá, tồn kho, biến thể và link SP). Tiếp tục?',
+      )
+    ) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await apiFetch('/api/woocommerce/products/sync-images', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+        body: JSON.stringify({}),
+      });
+      const data = await parseJsonResponse<any>(res);
+      if (data?.status) {
+        setWooSyncJob(data.status);
+      } else if (!res.ok) {
+        alert(data?.message || 'Không thể bắt đầu cập nhật ảnh WooCommerce.');
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi khởi chạy cập nhật ảnh WooCommerce.');
+    }
+  };
+
   const handleStopWooFullSync = async () => {
     try {
       const token = localStorage.getItem('admin_token');
@@ -1410,6 +1439,14 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                     className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
                   >
                     {wooSyncJob?.running ? 'Đang đồng bộ...' : 'Đẩy SP chưa liên kết lên Woo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartWooImagesSync}
+                    disabled={Boolean(wooSyncJob?.running)}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    Chỉ cập nhật thêm ảnh SP
                   </button>
                   <button
                     type="button"

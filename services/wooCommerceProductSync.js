@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   ensureWooCategory,
   upsertShopeeProductToWoo,
+  updateWooProductImages,
   batchUpdateWooStockPrice,
   draftAllWooProducts,
   computeWooPrices,
@@ -312,6 +313,187 @@ export function createWooCommerceProductSync(deps) {
     return { success: true, started: true, status: getStatus() };
   }
 
+  async function enrichMissingShopeeImages(candidates) {
+    if (typeof deps.fetchShopeeImagesByItemIds !== "function" || cancelRequested) return;
+    const itemIdByProduct = new Map();
+    const missingItemIds = [];
+    for (const p of candidates) {
+      const existingImgs = Array.isArray(p?.images)
+        ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
+        : [];
+      if (existingImgs.length > 1) continue;
+      const itemId = String(
+        p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || "",
+      ).trim();
+      if (/^\d+$/.test(itemId)) {
+        if (!itemIdByProduct.has(itemId)) {
+          itemIdByProduct.set(itemId, []);
+          missingItemIds.push(itemId);
+        }
+        itemIdByProduct.get(itemId).push(p);
+      }
+    }
+    if (missingItemIds.length === 0) return;
+
+    activeJob.phase = "images";
+    activeJob.message = `Đang lấy đủ bộ ảnh Shopee cho ${missingItemIds.length} sản phẩm...`;
+    try {
+      const imagesMap = await deps.fetchShopeeImagesByItemIds(missingItemIds);
+      if (imagesMap && typeof imagesMap === "object") {
+        for (const [iid, urls] of Object.entries(imagesMap)) {
+          if (!Array.isArray(urls) || urls.length === 0) continue;
+          const targets = itemIdByProduct.get(iid) || [];
+          for (const prod of targets) {
+            const mergedImgs = [
+              ...new Set([
+                ...urls,
+                ...(Array.isArray(prod.images) ? prod.images : []),
+                prod.imageUrl,
+                prod.avatarUrl,
+              ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))),
+            ];
+            if (mergedImgs.length > 0) {
+              prod.images = mergedImgs;
+              if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
+              if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
+            }
+          }
+        }
+      }
+    } catch (imgErr) {
+      console.warn("[WooSync] Không lấy thêm được ảnh Shopee:", imgErr?.message || imgErr);
+    }
+  }
+
+  async function startImagesSync(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "Một tiến trình đồng bộ WooCommerce đang chạy." };
+    }
+    const { shop } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, message: "Chưa kết nối shop WooCommerce nào." };
+    }
+
+    const onlyShopee = opts.onlyShopee !== false;
+    const allProducts = await deps.loadProducts();
+    const filtered = allProducts.filter((p) => {
+      if (!p) return false;
+      if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
+      return true;
+    });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => Boolean(p?.wooId || p?.sku || p?.parentSku));
+
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "starting",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: candidates.length,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: groupedAll.length - candidates.length,
+      errors: [],
+      message: `Chuẩn bị cập nhật thêm ảnh cho ${candidates.length} sản phẩm trên ${shop.shopName}...`,
+    };
+
+    setImmediate(() => {
+      void runImagesSyncJob(shop, candidates, opts.transformImageUrl).catch((err) => {
+        if (activeJob) {
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = err?.message || "Cập nhật ảnh WooCommerce lỗi.";
+        }
+      });
+    });
+
+    return { success: true, started: true, status: getStatus() };
+  }
+
+  async function runImagesSyncJob(shop, candidates, transformImageUrl) {
+    try {
+      await enrichMissingShopeeImages(candidates);
+
+      activeJob.phase = "syncing";
+      const SAVE_BATCH_SIZE = 10;
+      const dirtyRows = [];
+
+      for (let i = 0; i < candidates.length; i++) {
+        if (cancelRequested) {
+          if (dirtyRows.length > 0) {
+            await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+          }
+          activeJob.running = false;
+          activeJob.phase = "stopped";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = `Đã dừng cập nhật ảnh ở ${activeJob.processed}/${candidates.length} (OK: ${activeJob.succeeded}, Bỏ qua: ${activeJob.skipped}, Lỗi: ${activeJob.failed}).`;
+          return;
+        }
+
+        const product = candidates[i];
+        activeJob.message = `Đang cập nhật ảnh (${i + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
+
+        try {
+          const res = await updateWooProductImages(shop, product, { transformImageUrl });
+          if (res.success && res.wooId) {
+            dirtyRows.push({
+              ...product,
+              wooId: String(res.wooId),
+              channels: [...new Set([...(Array.isArray(product.channels) ? product.channels : []), "woocommerce"])],
+            });
+            activeJob.succeeded++;
+          } else if (res.skipped) {
+            activeJob.skipped++;
+          } else {
+            activeJob.failed++;
+            if (activeJob.errors.length < 30) {
+              activeJob.errors.push({
+                sku: product.sku || product.id,
+                title: product.title || "",
+                message: res.message || "Lỗi cập nhật ảnh",
+              });
+            }
+          }
+        } catch (err) {
+          activeJob.failed++;
+          if (activeJob.errors.length < 30) {
+            activeJob.errors.push({
+              sku: product.sku || product.id,
+              title: product.title || "",
+              message: err?.message || String(err),
+            });
+          }
+        }
+
+        activeJob.processed++;
+
+        if (dirtyRows.length >= SAVE_BATCH_SIZE) {
+          await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+        }
+
+        await sleep(180);
+      }
+
+      if (dirtyRows.length > 0) {
+        await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+      }
+
+      activeJob.running = false;
+      activeJob.phase = "done";
+      activeJob.finishedAt = new Date().toISOString();
+      activeJob.message = `Hoàn tất cập nhật ảnh: ${activeJob.succeeded}/${candidates.length} thành công, ${activeJob.skipped} bỏ qua, ${activeJob.failed} lỗi.`;
+    } catch (err) {
+      activeJob.running = false;
+      activeJob.phase = "error";
+      activeJob.finishedAt = new Date().toISOString();
+      activeJob.message = err?.message || "Lỗi cập nhật ảnh WooCommerce.";
+    }
+  }
+
   async function runFullSyncJob(shop, pricingConfig, candidates, forceResync, transformImageUrl) {
     try {
       activeJob.phase = "category";
@@ -320,56 +502,7 @@ export function createWooCommerceProductSync(deps) {
       const categoryIds = categoryId ? [categoryId] : [];
 
       // Bổ sung bộ ảnh gallery từ Shopee cho các sản phẩm trong OMS chưa có đủ ảnh (>1 ảnh)
-      if (typeof deps.fetchShopeeImagesByItemIds === "function" && !cancelRequested) {
-        const itemIdByProduct = new Map();
-        const missingItemIds = [];
-        for (const p of candidates) {
-          const existingImgs = Array.isArray(p?.images)
-            ? p.images.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
-            : [];
-          if (existingImgs.length > 1) continue;
-          const itemId = String(
-            p?.shopeeItemId || String(p?.id || "").match(/^shopee-item-(\d+)/)?.[1] || "",
-          ).trim();
-          if (/^\d+$/.test(itemId)) {
-            if (!itemIdByProduct.has(itemId)) {
-              itemIdByProduct.set(itemId, []);
-              missingItemIds.push(itemId);
-            }
-            itemIdByProduct.get(itemId).push(p);
-          }
-        }
-        if (missingItemIds.length > 0) {
-          activeJob.phase = "images";
-          activeJob.message = `Đang lấy đủ bộ ảnh Shopee cho ${missingItemIds.length} sản phẩm...`;
-          try {
-            const imagesMap = await deps.fetchShopeeImagesByItemIds(missingItemIds);
-            if (imagesMap && typeof imagesMap === "object") {
-              for (const [iid, urls] of Object.entries(imagesMap)) {
-                if (!Array.isArray(urls) || urls.length === 0) continue;
-                const targets = itemIdByProduct.get(iid) || [];
-                for (const prod of targets) {
-                  const mergedImgs = [
-                    ...new Set([
-                      ...urls,
-                      ...(Array.isArray(prod.images) ? prod.images : []),
-                      prod.imageUrl,
-                      prod.avatarUrl,
-                    ].filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))),
-                  ];
-                  if (mergedImgs.length > 0) {
-                    prod.images = mergedImgs;
-                    if (!prod.imageUrl) prod.imageUrl = mergedImgs[0];
-                    if (!prod.avatarUrl) prod.avatarUrl = mergedImgs[0];
-                  }
-                }
-              }
-            }
-          } catch (imgErr) {
-            console.warn("[WooSync] Không lấy thêm được ảnh Shopee:", imgErr?.message || imgErr);
-          }
-        }
-      }
+      await enrichMissingShopeeImages(candidates);
 
       activeJob.phase = "syncing";
       const SAVE_BATCH_SIZE = 10;
@@ -518,6 +651,7 @@ export function createWooCommerceProductSync(deps) {
     stopFullSync,
     draftOldProducts,
     startFullSync,
+    startImagesSync,
     syncChangedStockPrices,
   };
 }
