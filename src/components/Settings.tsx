@@ -1442,7 +1442,7 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                     {Array.isArray(wooSyncJob.errors) && wooSyncJob.errors.length > 0 && (
                       <div className="text-rose-600 max-h-20 overflow-y-auto space-y-0.5 pt-1 border-t border-rose-50">
                         {wooSyncJob.errors.slice(0, 5).map((e, i) => (
-                          <div key={i} className="truncate">
+                          <div key={i} className="break-words">
                             • [{e.sku}] {e.message}
                           </div>
                         ))}

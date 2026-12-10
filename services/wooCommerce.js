@@ -795,19 +795,57 @@ function buildWooVariantAttributes(children) {
   return { attributes, tierNames, normalizedPerChild };
 }
 
-async function findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku) {
+async function findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku, includeTrash = false) {
   const cleanSku = String(sku || "").trim();
   if (!cleanSku) return null;
-  const url = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
-    sku: cleanSku,
-    per_page: 1,
-    _fields: "id,sku,type",
-  });
-  const res = await wooFetch(url, { method: "GET", headers: { Authorization: auth } }, 15000);
-  if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
-    return res.data[0];
+  const statuses = includeTrash ? ["any", "trash"] : ["any"];
+  for (const status of statuses) {
+    const url = buildAuthWooUrl(wooUrl, "products", consumerKey, consumerSecret, {
+      sku: cleanSku,
+      status,
+      per_page: 5,
+      _fields: "id,sku,type,status,parent_id",
+    });
+    const res = await wooFetch(url, { method: "GET", headers: { Authorization: auth } }, 15000);
+    if (res.ok && Array.isArray(res.data) && res.data.length > 0) {
+      return res.data[0];
+    }
   }
   return null;
+}
+
+async function releaseConflictingWooSku(wooUrl, consumerKey, consumerSecret, auth, sku, currentParentWooId) {
+  const conflict = await findWooProductBySku(wooUrl, consumerKey, consumerSecret, auth, sku, true);
+  if (!conflict?.id) return false;
+  const conflictId = String(conflict.id);
+  const parentId = conflict.parent_id ? String(conflict.parent_id) : "";
+
+  // If it belongs to the same variable product, don't delete — caller can update it
+  if (parentId && parentId === String(currentParentWooId)) {
+    return { sameParentVariationId: conflictId };
+  }
+
+  // If it's a draft or trashed old product/variation, force-delete it to free the SKU
+  if (conflict.status === "draft" || conflict.status === "trash") {
+    const delEndpoint = parentId
+      ? `products/${parentId}/variations/${conflictId}`
+      : `products/${conflictId}`;
+    const delUrl = buildAuthWooUrl(wooUrl, delEndpoint, consumerKey, consumerSecret, { force: true });
+    const delRes = await wooFetch(delUrl, { method: "DELETE", headers: { Authorization: auth } }, 20000);
+    if (delRes.ok) return { freed: true };
+  }
+
+  // Fallback: clear SKU on conflicting product
+  const putEndpoint = parentId
+    ? `products/${parentId}/variations/${conflictId}`
+    : `products/${conflictId}`;
+  const putUrl = buildAuthWooUrl(wooUrl, putEndpoint, consumerKey, consumerSecret);
+  const putRes = await wooFetch(
+    putUrl,
+    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ sku: "" }) },
+    20000,
+  );
+  return putRes.ok ? { freed: true } : false;
 }
 
 /**
@@ -1189,6 +1227,81 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
       60000,
     );
+
+    // Handle SKU conflicts (product_invalid_sku) by freeing conflicting draft/trash/old SKUs and retrying
+    const hasSkuConflict = (respData) => {
+      const allItems = [
+        ...(Array.isArray(respData?.create) ? respData.create : []),
+        ...(Array.isArray(respData?.update) ? respData.update : []),
+      ];
+      return allItems.some((item) => item?.error && /sku|product_invalid_sku/i.test(String(item.error?.code || item.error?.message || "")));
+    };
+
+    if (varRes.ok && hasSkuConflict(varRes.data)) {
+      const retryCreate = [];
+      const retryUpdate = [];
+      for (let cIdx = 0; cIdx < (varRes.data?.create || []).length; cIdx++) {
+        const item = varRes.data.create[cIdx];
+        const entry = createSlice[cIdx];
+        if (!entry) continue;
+        if (item?.id && !item?.error) {
+          const key = String(entry.child?.id || entry.child?.sku || "").trim();
+          if (key) variationIds[key] = String(item.id);
+        } else if (item?.error && /sku|product_invalid_sku/i.test(String(item.error?.code || item.error?.message || ""))) {
+          const freed = await releaseConflictingWooSku(wooUrl, consumerKey, consumerSecret, auth, entry.payload?.sku, wooId);
+          if (freed && freed.sameParentVariationId) {
+            retryUpdate.push({ child: entry.child, payload: { id: Number(freed.sameParentVariationId), ...entry.payload } });
+          } else {
+            retryCreate.push(entry);
+          }
+        }
+      }
+      for (let uIdx = 0; uIdx < (varRes.data?.update || []).length; uIdx++) {
+        const item = varRes.data.update[uIdx];
+        const entry = updateSlice[uIdx];
+        if (!entry) continue;
+        if (item?.id && !item?.error) {
+          const key = String(entry.child?.id || entry.child?.sku || "").trim();
+          if (key) variationIds[key] = String(item.id);
+        } else if (item?.error && /sku|product_invalid_sku/i.test(String(item.error?.code || item.error?.message || ""))) {
+          await releaseConflictingWooSku(wooUrl, consumerKey, consumerSecret, auth, entry.payload?.sku, wooId);
+          retryUpdate.push(entry);
+        }
+      }
+      if (retryCreate.length > 0 || retryUpdate.length > 0) {
+        const retryBody = {
+          ...(retryCreate.length > 0 ? { create: retryCreate.map((x) => x.payload) } : {}),
+          ...(retryUpdate.length > 0 ? { update: retryUpdate.map((x) => x.payload) } : {}),
+        };
+        const retryRes = await wooFetch(
+          batchUrl,
+          { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(retryBody) },
+          60000,
+        );
+        if (retryRes.ok) {
+          (retryRes.data?.create || []).forEach((item, idx) => {
+            const targetChild = retryCreate[idx]?.child;
+            if (targetChild && item?.id && !item?.error) {
+              const key = String(targetChild.id || targetChild.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "Lỗi tạo biến thể");
+            }
+          });
+          (retryRes.data?.update || []).forEach((item, idx) => {
+            const targetChild = retryUpdate[idx]?.child;
+            if (targetChild && item?.id && !item?.error) {
+              const key = String(targetChild.id || targetChild.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "Lỗi cập nhật biến thể");
+            }
+          });
+        }
+      }
+      // Keep original varRes only for remaining non-SKU items if needed; skip duplicate processing below
+      continue;
+    }
 
     // WooCommerce variations/batch returns HTTP 200 even when individual items have `.error`
     const hasItemImageError = (respData) => {
