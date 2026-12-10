@@ -142970,11 +142970,59 @@ function createWooCommerceProductSync(deps23) {
     return { success: true, stopped: true, status: getStatus(), message: "\u0110\xE3 g\u1EEDi l\u1EC7nh d\u1EEBng \u0111\u1ED3ng b\u1ED9." };
   }
   async function draftOldProducts(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "M\u1ED9t ti\u1EBFn tr\xECnh WooCommerce kh\xE1c \u0111ang ch\u1EA1y." };
+    }
     const { shop } = pickConnectedWooShop(opts.shopId);
     if (!shop) {
       return { success: false, updatedCount: 0, message: "Ch\u01B0a k\u1EBFt n\u1ED1i shop WooCommerce n\xE0o." };
     }
-    return draftAllWooProducts(shop, { perPage: 50 });
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "drafting",
+      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: 0,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      errors: [],
+      message: `\u0110ang \u0111\u01B0a to\xE0n b\u1ED9 s\u1EA3n ph\u1EA9m c\u0169 tr\xEAn ${shop.shopName} v\u1EC1 Nh\xE1p...`
+    };
+    setImmediate(() => {
+      void draftAllWooProducts(shop, {
+        perPage: 50,
+        onProgress: ({ updatedCount }) => {
+          if (activeJob) {
+            activeJob.processed = updatedCount;
+            activeJob.succeeded = updatedCount;
+            activeJob.message = `\u0110ang \u0111\u01B0a v\u1EC1 Nh\xE1p: ${updatedCount} s\u1EA3n ph\u1EA9m...`;
+          }
+        }
+      }).then((res) => {
+        if (!activeJob) return;
+        activeJob.running = false;
+        activeJob.phase = res.success ? "done" : "error";
+        activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+        activeJob.processed = res.updatedCount || activeJob.processed;
+        activeJob.succeeded = res.updatedCount || activeJob.succeeded;
+        activeJob.message = res.message || "Ho\xE0n t\u1EA5t \u0111\u01B0a s\u1EA3n ph\u1EA9m v\u1EC1 Nh\xE1p.";
+      }).catch((err) => {
+        if (!activeJob) return;
+        activeJob.running = false;
+        activeJob.phase = "error";
+        activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+        activeJob.message = err?.message || "L\u1ED7i \u0111\u01B0a s\u1EA3n ph\u1EA9m v\u1EC1 Nh\xE1p.";
+      });
+    });
+    return {
+      success: true,
+      started: true,
+      status: getStatus(),
+      message: "\u0110\xE3 b\u1EAFt \u0111\u1EA7u \u0111\u01B0a to\xE0n b\u1ED9 s\u1EA3n ph\u1EA9m Woo c\u0169 v\u1EC1 Nh\xE1p (ch\u1EA1y n\u1EC1n)."
+    };
   }
   async function startFullSync(opts = {}) {
     if (activeJob?.running) {

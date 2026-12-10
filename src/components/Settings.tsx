@@ -641,7 +641,11 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
         body: JSON.stringify({}),
       });
       const data = await parseJsonResponse<any>(res);
-      alert(data?.message || (res.ok ? 'Đã đưa sản phẩm về Nháp.' : 'Đưa sản phẩm về Nháp thất bại.'));
+      if (data?.status) {
+        setWooSyncJob(data.status);
+      } else if (!res.ok) {
+        alert(data?.message || 'Đưa sản phẩm về Nháp thất bại.');
+      }
     } catch (err: any) {
       alert(err?.message || 'Lỗi kết nối khi đưa sản phẩm về Nháp.');
     } finally {

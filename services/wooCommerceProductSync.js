@@ -197,11 +197,64 @@ export function createWooCommerceProductSync(deps) {
   }
 
   async function draftOldProducts(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "Một tiến trình WooCommerce khác đang chạy." };
+    }
     const { shop } = pickConnectedWooShop(opts.shopId);
     if (!shop) {
       return { success: false, updatedCount: 0, message: "Chưa kết nối shop WooCommerce nào." };
     }
-    return draftAllWooProducts(shop, { perPage: 50 });
+
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "drafting",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: 0,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      errors: [],
+      message: `Đang đưa toàn bộ sản phẩm cũ trên ${shop.shopName} về Nháp...`,
+    };
+
+    setImmediate(() => {
+      void draftAllWooProducts(shop, {
+        perPage: 50,
+        onProgress: ({ updatedCount }) => {
+          if (activeJob) {
+            activeJob.processed = updatedCount;
+            activeJob.succeeded = updatedCount;
+            activeJob.message = `Đang đưa về Nháp: ${updatedCount} sản phẩm...`;
+          }
+        },
+      })
+        .then((res) => {
+          if (!activeJob) return;
+          activeJob.running = false;
+          activeJob.phase = res.success ? "done" : "error";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.processed = res.updatedCount || activeJob.processed;
+          activeJob.succeeded = res.updatedCount || activeJob.succeeded;
+          activeJob.message = res.message || "Hoàn tất đưa sản phẩm về Nháp.";
+        })
+        .catch((err) => {
+          if (!activeJob) return;
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = err?.message || "Lỗi đưa sản phẩm về Nháp.";
+        });
+    });
+
+    return {
+      success: true,
+      started: true,
+      status: getStatus(),
+      message: "Đã bắt đầu đưa toàn bộ sản phẩm Woo cũ về Nháp (chạy nền).",
+    };
   }
 
   async function startFullSync(opts = {}) {
