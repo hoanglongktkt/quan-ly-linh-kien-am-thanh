@@ -1095,6 +1095,37 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
 
   wooId = String(parentRes.data.id);
 
+  // Map uploaded parent image URLs -> WordPress Media IDs so variations reuse them instantly
+  const mediaIdByRawUrl = new Map();
+  const parentRespImages = Array.isArray(parentRes.data?.images) ? parentRes.data.images : [];
+  if (parentRespImages.length > 0 && uniqueUrls.length > 0) {
+    uniqueUrls.forEach((rawUrl, idx) => {
+      const imgObj = parentRespImages[idx];
+      if (imgObj?.id) {
+        mediaIdByRawUrl.set(rawUrl, Number(imgObj.id));
+      }
+    });
+  }
+
+  // Pre-upload any unique variation images not already on WordPress Media Library
+  if (includeImages) {
+    const missingChildUrls = [];
+    for (const child of children) {
+      const raw = String(child?.imageUrl || child?.avatarUrl || "").trim();
+      if (raw && /^https?:\/\//i.test(raw) && !mediaIdByRawUrl.has(raw) && !missingChildUrls.includes(raw)) {
+        missingChildUrls.push(raw);
+      }
+    }
+    if (missingChildUrls.length > 0) {
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, missingChildUrls.slice(0, 12));
+      uploadedIds.forEach((id, idx) => {
+        if (id && missingChildUrls[idx]) {
+          mediaIdByRawUrl.set(missingChildUrls[idx], Number(id));
+        }
+      });
+    }
+  }
+
   // Build variation batch items
   const variationIds = {};
   const toCreate = [];
@@ -1108,8 +1139,16 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       option: normalizedPerChild[idx][tIdx],
     }));
     const childRawImg = String(child?.imageUrl || child?.avatarUrl || "").trim();
-    const childMappedImg = includeImages ? resolveWooImageSrc(childRawImg, transformImageUrl) : "";
-    const childImage = childMappedImg ? { src: childMappedImg } : undefined;
+    let childImage;
+    if (includeImages && childRawImg) {
+      const cachedMediaId = mediaIdByRawUrl.get(childRawImg);
+      if (cachedMediaId) {
+        childImage = { id: cachedMediaId };
+      } else {
+        const childMappedImg = resolveWooImageSrc(childRawImg, transformImageUrl);
+        if (childMappedImg) childImage = { src: childMappedImg };
+      }
+    }
 
     const varPayload = {
       ...(child?.sku ? { sku: String(child.sku).trim() } : {}),
@@ -1134,6 +1173,7 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const CHUNK_SIZE = 50;
   const batchEndpoint = `products/${wooId}/variations/batch`;
   const batchUrl = buildAuthWooUrl(wooUrl, batchEndpoint, consumerKey, consumerSecret);
+  const varErrors = [];
 
   for (let i = 0; i < Math.max(toCreate.length, toUpdate.length); i += CHUNK_SIZE) {
     const createSlice = toCreate.slice(i, i + CHUNK_SIZE);
@@ -1149,23 +1189,92 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
       60000,
     );
-    if (!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || ""))) {
-      const stripVarImage = (list) =>
-        list.map(({ child, payload }) => {
-          const next = { ...payload };
-          delete next.image;
-          return { child, payload: next };
+
+    // WooCommerce variations/batch returns HTTP 200 even when individual items have `.error`
+    const hasItemImageError = (respData) => {
+      const allItems = [
+        ...(Array.isArray(respData?.create) ? respData.create : []),
+        ...(Array.isArray(respData?.update) ? respData.update : []),
+      ];
+      return allItems.some((item) => item?.error && /image|ảnh|remote|từ xa|upload/i.test(String(item.error?.message || "")));
+    };
+
+    if ((!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || ""))) || (varRes.ok && hasItemImageError(varRes.data))) {
+      // Retry only failed items (or full slice if HTTP failed) without image
+      const failedCreate = [];
+      const failedUpdate = [];
+      if (varRes.ok) {
+        (varRes.data?.create || []).forEach((item, cIdx) => {
+          const targetChild = createSlice[cIdx]?.child;
+          if (item?.id && !item?.error) {
+            const key = String(targetChild?.id || targetChild?.sku || "").trim();
+            if (key) variationIds[key] = String(item.id);
+          } else if (createSlice[cIdx]) {
+            const p = { ...createSlice[cIdx].payload };
+            delete p.image;
+            failedCreate.push({ child: targetChild, payload: p });
+          }
         });
-      const noImgBody = {
-        ...(createSlice.length > 0 ? { create: stripVarImage(createSlice).map((x) => x.payload) } : {}),
-        ...(updateSlice.length > 0 ? { update: stripVarImage(updateSlice).map((x) => x.payload) } : {}),
-      };
-      varRes = await wooFetch(
-        batchUrl,
-        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(noImgBody) },
-        60000,
-      );
+        (varRes.data?.update || []).forEach((item, uIdx) => {
+          const targetChild = updateSlice[uIdx]?.child;
+          if (item?.id && !item?.error) {
+            const key = String(targetChild?.id || targetChild?.sku || "").trim();
+            if (key) variationIds[key] = String(item.id);
+          } else if (updateSlice[uIdx]) {
+            const p = { ...updateSlice[uIdx].payload };
+            delete p.image;
+            failedUpdate.push({ child: targetChild, payload: p });
+          }
+        });
+      } else {
+        createSlice.forEach((x) => {
+          const p = { ...x.payload };
+          delete p.image;
+          failedCreate.push({ child: x.child, payload: p });
+        });
+        updateSlice.forEach((x) => {
+          const p = { ...x.payload };
+          delete p.image;
+          failedUpdate.push({ child: x.child, payload: p });
+        });
+      }
+
+      if (failedCreate.length > 0 || failedUpdate.length > 0) {
+        const retryBody = {
+          ...(failedCreate.length > 0 ? { create: failedCreate.map((x) => x.payload) } : {}),
+          ...(failedUpdate.length > 0 ? { update: failedUpdate.map((x) => x.payload) } : {}),
+        };
+        const retryRes = await wooFetch(
+          batchUrl,
+          { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(retryBody) },
+          60000,
+        );
+        if (retryRes.ok) {
+          (retryRes.data?.create || []).forEach((item, cIdx) => {
+            const targetChild = failedCreate[cIdx]?.child;
+            if (item?.id && !item?.error) {
+              const key = String(targetChild?.id || targetChild?.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "Lỗi tạo biến thể");
+            }
+          });
+          (retryRes.data?.update || []).forEach((item, uIdx) => {
+            const targetChild = failedUpdate[uIdx]?.child;
+            if (item?.id && !item?.error) {
+              const key = String(targetChild?.id || targetChild?.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "Lỗi cập nhật biến thể");
+            }
+          });
+        } else {
+          varErrors.push(retryRes.data?.message || `HTTP ${retryRes.status}`);
+        }
+      }
+      continue;
     }
+
     if (!varRes.ok) {
       const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
       return {
@@ -1179,19 +1288,32 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     const createdList = Array.isArray(varRes.data?.create) ? varRes.data.create : [];
     createdList.forEach((createdItem, cIdx) => {
       const targetChild = createSlice[cIdx]?.child;
-      if (targetChild && createdItem?.id) {
+      if (targetChild && createdItem?.id && !createdItem?.error) {
         const key = String(targetChild.id || targetChild.sku || "").trim();
         if (key) variationIds[key] = String(createdItem.id);
+      } else if (createdItem?.error) {
+        varErrors.push(createdItem.error?.message || "Lỗi tạo biến thể");
       }
     });
     const updatedList = Array.isArray(varRes.data?.update) ? varRes.data.update : [];
     updatedList.forEach((updatedItem, uIdx) => {
       const targetChild = updateSlice[uIdx]?.child;
-      if (targetChild && updatedItem?.id) {
+      if (targetChild && updatedItem?.id && !updatedItem?.error) {
         const key = String(targetChild.id || targetChild.sku || "").trim();
         if (key) variationIds[key] = String(updatedItem.id);
+      } else if (updatedItem?.error) {
+        varErrors.push(updatedItem.error?.message || "Lỗi cập nhật biến thể");
       }
     });
+  }
+
+  if (Object.keys(variationIds).length === 0 && varErrors.length > 0) {
+    return {
+      success: false,
+      wooId,
+      variationIds,
+      message: `Tạo cha OK (ID: ${wooId}) nhưng lỗi biến thể: ${varErrors[0]}`,
+    };
   }
 
   return {

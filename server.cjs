@@ -77577,6 +77577,33 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     return { success: false, message: `WooCommerce l\u1ED7i t\u1EA1o s\u1EA3n ph\u1EA9m cha: ${errMsg}` };
   }
   wooId = String(parentRes.data.id);
+  const mediaIdByRawUrl = /* @__PURE__ */ new Map();
+  const parentRespImages = Array.isArray(parentRes.data?.images) ? parentRes.data.images : [];
+  if (parentRespImages.length > 0 && uniqueUrls.length > 0) {
+    uniqueUrls.forEach((rawUrl, idx) => {
+      const imgObj = parentRespImages[idx];
+      if (imgObj?.id) {
+        mediaIdByRawUrl.set(rawUrl, Number(imgObj.id));
+      }
+    });
+  }
+  if (includeImages) {
+    const missingChildUrls = [];
+    for (const child of children) {
+      const raw = String(child?.imageUrl || child?.avatarUrl || "").trim();
+      if (raw && /^https?:\/\//i.test(raw) && !mediaIdByRawUrl.has(raw) && !missingChildUrls.includes(raw)) {
+        missingChildUrls.push(raw);
+      }
+    }
+    if (missingChildUrls.length > 0) {
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, missingChildUrls.slice(0, 12));
+      uploadedIds.forEach((id, idx) => {
+        if (id && missingChildUrls[idx]) {
+          mediaIdByRawUrl.set(missingChildUrls[idx], Number(id));
+        }
+      });
+    }
+  }
   const variationIds = {};
   const toCreate = [];
   const toUpdate = [];
@@ -77588,8 +77615,16 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       option: normalizedPerChild[idx][tIdx]
     }));
     const childRawImg = String(child?.imageUrl || child?.avatarUrl || "").trim();
-    const childMappedImg = includeImages ? resolveWooImageSrc(childRawImg, transformImageUrl) : "";
-    const childImage = childMappedImg ? { src: childMappedImg } : void 0;
+    let childImage;
+    if (includeImages && childRawImg) {
+      const cachedMediaId = mediaIdByRawUrl.get(childRawImg);
+      if (cachedMediaId) {
+        childImage = { id: cachedMediaId };
+      } else {
+        const childMappedImg = resolveWooImageSrc(childRawImg, transformImageUrl);
+        if (childMappedImg) childImage = { src: childMappedImg };
+      }
+    }
     const varPayload = {
       ...child?.sku ? { sku: String(child.sku).trim() } : {},
       regular_price: regularPrice,
@@ -77610,6 +77645,7 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const CHUNK_SIZE = 50;
   const batchEndpoint = `products/${wooId}/variations/batch`;
   const batchUrl = buildAuthWooUrl(wooUrl, batchEndpoint, consumerKey, consumerSecret);
+  const varErrors = [];
   for (let i2 = 0; i2 < Math.max(toCreate.length, toUpdate.length); i2 += CHUNK_SIZE) {
     const createSlice = toCreate.slice(i2, i2 + CHUNK_SIZE);
     const updateSlice = toUpdate.slice(i2, i2 + CHUNK_SIZE);
@@ -77623,21 +77659,85 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
       6e4
     );
-    if (!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || ""))) {
-      const stripVarImage = (list) => list.map(({ child, payload }) => {
-        const next = { ...payload };
-        delete next.image;
-        return { child, payload: next };
-      });
-      const noImgBody = {
-        ...createSlice.length > 0 ? { create: stripVarImage(createSlice).map((x2) => x2.payload) } : {},
-        ...updateSlice.length > 0 ? { update: stripVarImage(updateSlice).map((x2) => x2.payload) } : {}
-      };
-      varRes = await wooFetch(
-        batchUrl,
-        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(noImgBody) },
-        6e4
-      );
+    const hasItemImageError = (respData) => {
+      const allItems = [
+        ...Array.isArray(respData?.create) ? respData.create : [],
+        ...Array.isArray(respData?.update) ? respData.update : []
+      ];
+      return allItems.some((item) => item?.error && /image|ảnh|remote|từ xa|upload/i.test(String(item.error?.message || "")));
+    };
+    if (!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || "")) || varRes.ok && hasItemImageError(varRes.data)) {
+      const failedCreate = [];
+      const failedUpdate = [];
+      if (varRes.ok) {
+        (varRes.data?.create || []).forEach((item, cIdx) => {
+          const targetChild = createSlice[cIdx]?.child;
+          if (item?.id && !item?.error) {
+            const key = String(targetChild?.id || targetChild?.sku || "").trim();
+            if (key) variationIds[key] = String(item.id);
+          } else if (createSlice[cIdx]) {
+            const p = { ...createSlice[cIdx].payload };
+            delete p.image;
+            failedCreate.push({ child: targetChild, payload: p });
+          }
+        });
+        (varRes.data?.update || []).forEach((item, uIdx) => {
+          const targetChild = updateSlice[uIdx]?.child;
+          if (item?.id && !item?.error) {
+            const key = String(targetChild?.id || targetChild?.sku || "").trim();
+            if (key) variationIds[key] = String(item.id);
+          } else if (updateSlice[uIdx]) {
+            const p = { ...updateSlice[uIdx].payload };
+            delete p.image;
+            failedUpdate.push({ child: targetChild, payload: p });
+          }
+        });
+      } else {
+        createSlice.forEach((x2) => {
+          const p = { ...x2.payload };
+          delete p.image;
+          failedCreate.push({ child: x2.child, payload: p });
+        });
+        updateSlice.forEach((x2) => {
+          const p = { ...x2.payload };
+          delete p.image;
+          failedUpdate.push({ child: x2.child, payload: p });
+        });
+      }
+      if (failedCreate.length > 0 || failedUpdate.length > 0) {
+        const retryBody = {
+          ...failedCreate.length > 0 ? { create: failedCreate.map((x2) => x2.payload) } : {},
+          ...failedUpdate.length > 0 ? { update: failedUpdate.map((x2) => x2.payload) } : {}
+        };
+        const retryRes = await wooFetch(
+          batchUrl,
+          { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(retryBody) },
+          6e4
+        );
+        if (retryRes.ok) {
+          (retryRes.data?.create || []).forEach((item, cIdx) => {
+            const targetChild = failedCreate[cIdx]?.child;
+            if (item?.id && !item?.error) {
+              const key = String(targetChild?.id || targetChild?.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "L\u1ED7i t\u1EA1o bi\u1EBFn th\u1EC3");
+            }
+          });
+          (retryRes.data?.update || []).forEach((item, uIdx) => {
+            const targetChild = failedUpdate[uIdx]?.child;
+            if (item?.id && !item?.error) {
+              const key = String(targetChild?.id || targetChild?.sku || "").trim();
+              if (key) variationIds[key] = String(item.id);
+            } else if (item?.error) {
+              varErrors.push(item.error?.message || "L\u1ED7i c\u1EADp nh\u1EADt bi\u1EBFn th\u1EC3");
+            }
+          });
+        } else {
+          varErrors.push(retryRes.data?.message || `HTTP ${retryRes.status}`);
+        }
+      }
+      continue;
     }
     if (!varRes.ok) {
       const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
@@ -77651,19 +77751,31 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     const createdList = Array.isArray(varRes.data?.create) ? varRes.data.create : [];
     createdList.forEach((createdItem, cIdx) => {
       const targetChild = createSlice[cIdx]?.child;
-      if (targetChild && createdItem?.id) {
+      if (targetChild && createdItem?.id && !createdItem?.error) {
         const key = String(targetChild.id || targetChild.sku || "").trim();
         if (key) variationIds[key] = String(createdItem.id);
+      } else if (createdItem?.error) {
+        varErrors.push(createdItem.error?.message || "L\u1ED7i t\u1EA1o bi\u1EBFn th\u1EC3");
       }
     });
     const updatedList = Array.isArray(varRes.data?.update) ? varRes.data.update : [];
     updatedList.forEach((updatedItem, uIdx) => {
       const targetChild = updateSlice[uIdx]?.child;
-      if (targetChild && updatedItem?.id) {
+      if (targetChild && updatedItem?.id && !updatedItem?.error) {
         const key = String(targetChild.id || targetChild.sku || "").trim();
         if (key) variationIds[key] = String(updatedItem.id);
+      } else if (updatedItem?.error) {
+        varErrors.push(updatedItem.error?.message || "L\u1ED7i c\u1EADp nh\u1EADt bi\u1EBFn th\u1EC3");
       }
     });
+  }
+  if (Object.keys(variationIds).length === 0 && varErrors.length > 0) {
+    return {
+      success: false,
+      wooId,
+      variationIds,
+      message: `T\u1EA1o cha OK (ID: ${wooId}) nh\u01B0ng l\u1ED7i bi\u1EBFn th\u1EC3: ${varErrors[0]}`
+    };
   }
   return {
     success: true,
