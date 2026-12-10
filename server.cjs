@@ -76716,8 +76716,10 @@ var init_client = __esm({
 // services/wooCommerce.js
 var wooCommerce_exports = {};
 __export(wooCommerce_exports, {
+  DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES: () => DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES,
   batchUpdateWooStockPrice: () => batchUpdateWooStockPrice,
   buildWooAuthHeader: () => buildWooAuthHeader,
+  cleanShopeeDescription: () => cleanShopeeDescription,
   computeWooPrices: () => computeWooPrices,
   draftAllWooProducts: () => draftAllWooProducts,
   ensureWooCategory: () => ensureWooCategory,
@@ -76727,6 +76729,7 @@ __export(wooCommerce_exports, {
   resolveWooCredentials: () => resolveWooCredentials,
   testWooCommerceConnection: () => testWooCommerceConnection,
   updateWooOrderStatus: () => updateWooOrderStatus,
+  updateWooProductDescription: () => updateWooProductDescription,
   updateWooProductImages: () => updateWooProductImages,
   updateWooProductStockPrice: () => updateWooProductStockPrice,
   upsertShopeeProductToWoo: () => upsertShopeeProductToWoo
@@ -77366,6 +77369,32 @@ async function releaseConflictingWooSku(wooUrl, consumerKey, consumerSecret, aut
   );
   return putRes.ok ? { freed: true } : false;
 }
+function cleanShopeeDescription(rawText, rules = DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES, enabled2 = true) {
+  const input = String(rawText ?? "");
+  if (!enabled2 || !input) return { text: input, removedCount: 0 };
+  const activeRules = Array.isArray(rules) ? rules : [];
+  let text2 = input;
+  let removedCount = 0;
+  for (const rule of activeRules) {
+    if (!rule || rule.active === false) continue;
+    const start = String(rule.start || "").trim();
+    const end = String(rule.end || "").trim();
+    if (!start || !end) continue;
+    const lowerStart = start.toLowerCase();
+    const lowerEnd = end.toLowerCase();
+    for (let guard = 0; guard < 20; guard++) {
+      const lowerText = text2.toLowerCase();
+      const startPos = lowerText.indexOf(lowerStart);
+      if (startPos < 0) break;
+      const endPos = lowerText.indexOf(lowerEnd, startPos + lowerStart.length);
+      if (endPos < 0) break;
+      text2 = text2.slice(0, startPos) + text2.slice(endPos + lowerEnd.length);
+      removedCount++;
+    }
+  }
+  text2 = text2.replace(/\n{3,}/g, "\n\n").trim();
+  return { text: text2, removedCount };
+}
 function resolveWooImageSrc(rawUrl, transformImageUrl) {
   const clean = String(rawUrl || "").trim();
   if (!/^https?:\/\//i.test(clean)) return "";
@@ -77451,10 +77480,15 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       if (mapped) images.push({ src: mapped, position });
     });
   }
+  const cleanedDescription = cleanShopeeDescription(
+    String(product?.description || ""),
+    pricingConfig.descriptionFilterRules,
+    pricingConfig.enableDescriptionFilter !== false
+  ).text;
   const basePayload = {
     name: String(product?.title || product?.name || "S\u1EA3n ph\u1EA9m ch\u01B0a \u0111\u1EB7t t\xEAn").trim(),
     status: product?.status === "draft" ? "draft" : "publish",
-    description: String(product?.description || ""),
+    description: cleanedDescription,
     ...categoryIds.length > 0 ? { categories: categoryIds.map((id) => ({ id: Number(id) })) } : {},
     ...images.length > 0 ? { images } : {}
   };
@@ -78062,6 +78096,67 @@ async function updateWooProductImages(shopConfig, product, opts = {}) {
     imageCount: savedImages.length || images.length
   };
 }
+async function updateWooProductDescription(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thi\u1EBFu th\xF4ng tin k\u1EBFt n\u1ED1i WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const pricingConfig = opts.pricingConfig || {};
+  const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
+  let wooId = String(product?.wooId || "").trim();
+  if (!wooId) {
+    wooId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
+  }
+  if (!wooId) {
+    return { success: false, skipped: true, message: "S\u1EA3n ph\u1EA9m ch\u01B0a c\xF3 tr\xEAn WooCommerce" };
+  }
+  const getProduct = async (targetWooId) => {
+    const url2 = buildAuthWooUrl(wooUrl, `products/${targetWooId}`, consumerKey, consumerSecret, {
+      _fields: "id,description"
+    });
+    return wooFetch(url2, { method: "GET", headers: { Authorization: auth } }, 3e4);
+  };
+  let getRes = await getProduct(wooId);
+  if (!getRes.ok) {
+    const code = String(getRes.data?.code || "");
+    const msg = String(getRes.data?.message || "");
+    const isInvalidId = getRes.status === 404 || /invalid_id/i.test(code) || /ID không hợp lệ|Invalid ID/i.test(msg);
+    if (isInvalidId) {
+      const resolvedId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
+      if (resolvedId && resolvedId !== wooId) {
+        wooId = resolvedId;
+        getRes = await getProduct(wooId);
+      } else {
+        return { success: false, skipped: true, message: "S\u1EA3n ph\u1EA9m c\u0169 \u0111\xE3 b\u1ECB x\xF3a tr\xEAn WooCommerce" };
+      }
+    }
+  }
+  if (!getRes.ok) {
+    const errMsg = getRes.data?.message || getRes.data?.code || `HTTP ${getRes.status}`;
+    return { success: false, message: `WooCommerce l\u1ED7i \u0111\u1ECDc m\xF4 t\u1EA3 (GET products/${wooId}): ${errMsg}` };
+  }
+  const currentDesc = String(getRes.data?.description ?? product?.description ?? "");
+  const { text: cleanedDesc, removedCount } = cleanShopeeDescription(
+    currentDesc,
+    pricingConfig.descriptionFilterRules,
+    pricingConfig.enableDescriptionFilter !== false
+  );
+  if (removedCount === 0 || cleanedDesc === currentDesc.trim()) {
+    return { success: true, skipped: true, wooId, removedCount: 0 };
+  }
+  const putUrl = buildAuthWooUrl(wooUrl, `products/${wooId}`, consumerKey, consumerSecret);
+  const putRes = await wooFetch(
+    putUrl,
+    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ description: cleanedDesc }) },
+    45e3
+  );
+  if (!putRes.ok) {
+    const errMsg = putRes.data?.message || putRes.data?.code || `HTTP ${putRes.status}`;
+    return { success: false, message: `WooCommerce l\u1ED7i c\u1EADp nh\u1EADt m\xF4 t\u1EA3 (PUT products/${wooId}): ${errMsg}` };
+  }
+  return { success: true, wooId: String(putRes.data?.id || wooId), removedCount };
+}
 async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig = {}) {
   const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
   if (!wooUrl || !consumerKey || !consumerSecret) {
@@ -78139,8 +78234,17 @@ async function batchUpdateWooStockPrice(shopConfig, products = [], pricingConfig
   }
   return { success: errors.length === 0, updated, errors };
 }
+var DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES;
 var init_wooCommerce = __esm({
   "services/wooCommerce.js"() {
+    DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES = [
+      {
+        name: "N\u1ED9i quy chung c\u1EE7a shop",
+        start: "\u{1F4CC} QUY \u0110\u1ECANH MUA H\xC0NG",
+        end: "Xin c\u1EA3m \u01A1n qu\xFD kh\xE1ch",
+        active: true
+      }
+    ];
   }
 });
 
@@ -143218,8 +143322,19 @@ var DEFAULT_WOO_SYNC_CONFIG = {
   roundUnit: 1e3,
   showStrikePrice: true,
   defaultCategoryName: "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m",
-  autoSyncEnabled: true
+  autoSyncEnabled: true,
+  enableDescriptionFilter: true,
+  descriptionFilterRules: DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES
 };
+function sanitizeDescriptionFilterRules(rawRules) {
+  if (!Array.isArray(rawRules)) return DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES;
+  return rawRules.filter((r2) => r2 && typeof r2 === "object").map((r2, idx) => ({
+    name: String(r2.name || `M\u1EABu l\u1ECDc ${idx + 1}`).trim() || `M\u1EABu l\u1ECDc ${idx + 1}`,
+    start: String(r2.start || "").trim(),
+    end: String(r2.end || "").trim(),
+    active: r2.active !== false
+  })).filter((r2) => r2.start && r2.end);
+}
 function resolveWooProductSyncConfig(channelSettings = {}) {
   const raw = channelSettings?.wooSyncConfig || {};
   const discount = Number(raw.discountPercent);
@@ -143229,7 +143344,9 @@ function resolveWooProductSyncConfig(channelSettings = {}) {
     roundUnit: Number.isFinite(round) && round >= 1 ? Math.round(round) : DEFAULT_WOO_SYNC_CONFIG.roundUnit,
     showStrikePrice: raw.showStrikePrice !== false,
     defaultCategoryName: String(raw.defaultCategoryName || DEFAULT_WOO_SYNC_CONFIG.defaultCategoryName).trim() || "T\u1EA5t c\u1EA3 s\u1EA3n ph\u1EA9m",
-    autoSyncEnabled: raw.autoSyncEnabled !== false
+    autoSyncEnabled: raw.autoSyncEnabled !== false,
+    enableDescriptionFilter: raw.enableDescriptionFilter !== false,
+    descriptionFilterRules: sanitizeDescriptionFilterRules(raw.descriptionFilterRules)
   };
 }
 function buildProductWooSyncHash(product, pricingConfig) {
@@ -143625,6 +143742,127 @@ function createWooCommerceProductSync(deps23) {
       activeJob.message = err?.message || "L\u1ED7i c\u1EADp nh\u1EADt \u1EA3nh WooCommerce.";
     }
   }
+  async function startCleanDescriptionsSync(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "M\u1ED9t ti\u1EBFn tr\xECnh \u0111\u1ED3ng b\u1ED9 WooCommerce \u0111ang ch\u1EA1y." };
+    }
+    const { shop, settings } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, message: "Ch\u01B0a k\u1EBFt n\u1ED1i shop WooCommerce n\xE0o." };
+    }
+    const baseConfig = resolveWooProductSyncConfig(settings);
+    const pricingConfig = {
+      ...baseConfig,
+      ...opts.pricingConfig || {},
+      enableDescriptionFilter: opts.pricingConfig?.enableDescriptionFilter !== void 0 ? Boolean(opts.pricingConfig.enableDescriptionFilter) : baseConfig.enableDescriptionFilter,
+      descriptionFilterRules: Array.isArray(opts.pricingConfig?.descriptionFilterRules) ? sanitizeDescriptionFilterRules(opts.pricingConfig.descriptionFilterRules) : baseConfig.descriptionFilterRules
+    };
+    if (!pricingConfig.enableDescriptionFilter || !pricingConfig.descriptionFilterRules.length) {
+      return { success: false, message: "B\u1ED9 l\u1ECDc n\u1ED9i quy \u0111ang t\u1EAFt ho\u1EB7c ch\u01B0a c\xF3 m\u1EABu l\u1ECDc n\xE0o \u0111ang b\u1EADt." };
+    }
+    const onlyShopee = opts.onlyShopee !== false;
+    const allProducts = await deps23.loadProducts();
+    const filtered = allProducts.filter((p) => {
+      if (!p) return false;
+      if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
+      return true;
+    });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => Boolean(p?.wooId || p?.sku || p?.parentSku));
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "starting",
+      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: candidates.length,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: groupedAll.length - candidates.length,
+      errors: [],
+      message: `Chu\u1EA9n b\u1ECB l\u1ECDc x\xF3a n\u1ED9i quy m\xF4 t\u1EA3 cho ${candidates.length} s\u1EA3n ph\u1EA9m tr\xEAn ${shop.shopName}...`
+    };
+    setImmediate(() => {
+      void runCleanDescriptionsJob(shop, pricingConfig, candidates).catch((err) => {
+        if (activeJob) {
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+          activeJob.message = err?.message || "L\u1ECDc m\xF4 t\u1EA3 WooCommerce l\u1ED7i.";
+        }
+      });
+    });
+    return { success: true, started: true, status: getStatus() };
+  }
+  async function runCleanDescriptionsJob(shop, pricingConfig, candidates) {
+    try {
+      activeJob.phase = "syncing";
+      const SAVE_BATCH_SIZE = 10;
+      const dirtyRows = [];
+      for (let i2 = 0; i2 < candidates.length; i2++) {
+        if (cancelRequested) {
+          if (dirtyRows.length > 0) {
+            await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+          }
+          activeJob.running = false;
+          activeJob.phase = "stopped";
+          activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+          activeJob.message = `\u0110\xE3 d\u1EEBng l\u1ECDc m\xF4 t\u1EA3 \u1EDF ${activeJob.processed}/${candidates.length} (\u0110\xE3 l\u1ECDc: ${activeJob.succeeded}, Kh\xF4ng c\u1EA7n \u0111\u1ED5i: ${activeJob.skipped}, L\u1ED7i: ${activeJob.failed}).`;
+          return;
+        }
+        const product = candidates[i2];
+        activeJob.message = `\u0110ang l\u1ECDc m\xF4 t\u1EA3 (${i2 + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
+        try {
+          const res = await updateWooProductDescription(shop, product, { pricingConfig });
+          if (res.success && !res.skipped) {
+            if (res.wooId && res.wooId !== product.wooId) {
+              dirtyRows.push({ ...product, wooId: String(res.wooId) });
+            }
+            activeJob.succeeded++;
+          } else if (res.skipped) {
+            activeJob.skipped++;
+          } else {
+            activeJob.failed++;
+            if (activeJob.errors.length < 30) {
+              activeJob.errors.push({
+                sku: product.sku || product.id,
+                title: product.title || "",
+                message: res.message || "L\u1ED7i l\u1ECDc m\xF4 t\u1EA3"
+              });
+            }
+          }
+        } catch (err) {
+          activeJob.failed++;
+          if (activeJob.errors.length < 30) {
+            activeJob.errors.push({
+              sku: product.sku || product.id,
+              title: product.title || "",
+              message: err?.message || String(err)
+            });
+          }
+        }
+        activeJob.processed++;
+        if (dirtyRows.length >= SAVE_BATCH_SIZE) {
+          await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+        }
+        await sleep(160);
+      }
+      if (dirtyRows.length > 0) {
+        await deps23.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+      }
+      activeJob.running = false;
+      activeJob.phase = "done";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = `Ho\xE0n t\u1EA5t l\u1ECDc m\xF4 t\u1EA3: ${activeJob.succeeded} SP \u0111\xE3 x\xF3a n\u1ED9i quy, ${activeJob.skipped} b\u1ECF qua, ${activeJob.failed} l\u1ED7i.`;
+    } catch (err) {
+      activeJob.running = false;
+      activeJob.phase = "error";
+      activeJob.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+      activeJob.message = err?.message || "L\u1ED7i l\u1ECDc m\xF4 t\u1EA3 WooCommerce.";
+    }
+  }
   async function runFullSyncJob(shop, pricingConfig, candidates, forceResync, transformImageUrl) {
     try {
       activeJob.phase = "category";
@@ -143755,6 +143993,7 @@ function createWooCommerceProductSync(deps23) {
     draftOldProducts,
     startFullSync,
     startImagesSync,
+    startCleanDescriptionsSync,
     syncChangedStockPrices
   };
 }
@@ -163951,6 +164190,18 @@ async function startServer() {
       return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
     } catch (err) {
       return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i kh\u1EDFi ch\u1EA1y c\u1EADp nh\u1EADt \u1EA3nh WooCommerce" });
+    }
+  });
+  app.post("/api/woocommerce/products/clean-descriptions", authMiddleware, async (req, res) => {
+    try {
+      const result = await wooProductSync.startCleanDescriptionsSync({
+        shopId: req.body?.shopId,
+        onlyShopee: req.body?.onlyShopee !== false,
+        pricingConfig: req.body?.pricingConfig
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || "L\u1ED7i kh\u1EDFi ch\u1EA1y l\u1ECDc m\xF4 t\u1EA3 WooCommerce" });
     }
   });
   app.post("/api/woocommerce/products/stop-sync", authMiddleware, (_req, res) => {

@@ -848,6 +848,49 @@ async function releaseConflictingWooSku(wooUrl, consumerKey, consumerSecret, aut
   return putRes.ok ? { freed: true } : false;
 }
 
+export const DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES = [
+  {
+    name: "Nội quy chung của shop",
+    start: "📌 QUY ĐỊNH MUA HÀNG",
+    end: "Xin cảm ơn quý khách",
+    active: true,
+  },
+];
+
+/**
+ * Xóa các đoạn nội quy nằm giữa câu bắt đầu và câu kết thúc trong mô tả Shopee.
+ * Giữ nguyên thông số sản phẩm; lặp tối đa 20 lần mỗi mẫu để tránh vòng lặp vô hạn.
+ */
+export function cleanShopeeDescription(rawText, rules = DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES, enabled = true) {
+  const input = String(rawText ?? "");
+  if (!enabled || !input) return { text: input, removedCount: 0 };
+  const activeRules = Array.isArray(rules) ? rules : [];
+  let text = input;
+  let removedCount = 0;
+
+  for (const rule of activeRules) {
+    if (!rule || rule.active === false) continue;
+    const start = String(rule.start || "").trim();
+    const end = String(rule.end || "").trim();
+    if (!start || !end) continue;
+
+    const lowerStart = start.toLowerCase();
+    const lowerEnd = end.toLowerCase();
+    for (let guard = 0; guard < 20; guard++) {
+      const lowerText = text.toLowerCase();
+      const startPos = lowerText.indexOf(lowerStart);
+      if (startPos < 0) break;
+      const endPos = lowerText.indexOf(lowerEnd, startPos + lowerStart.length);
+      if (endPos < 0) break;
+      text = text.slice(0, startPos) + text.slice(endPos + lowerEnd.length);
+      removedCount++;
+    }
+  }
+
+  text = text.replace(/\n{3,}/g, "\n\n").trim();
+  return { text, removedCount };
+}
+
 /**
  * Normalize image URL (if transformImageUrl is provided, e.g., proxy with .jpg extension).
  */
@@ -960,10 +1003,16 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     });
   }
 
+  const cleanedDescription = cleanShopeeDescription(
+    String(product?.description || ""),
+    pricingConfig.descriptionFilterRules,
+    pricingConfig.enableDescriptionFilter !== false,
+  ).text;
+
   const basePayload = {
     name: String(product?.title || product?.name || "Sản phẩm chưa đặt tên").trim(),
     status: product?.status === "draft" ? "draft" : "publish",
-    description: String(product?.description || ""),
+    description: cleanedDescription,
     ...(categoryIds.length > 0 ? { categories: categoryIds.map((id) => ({ id: Number(id) })) } : {}),
     ...(images.length > 0 ? { images } : {}),
   };
@@ -1658,6 +1707,83 @@ export async function updateWooProductImages(shopConfig, product, opts = {}) {
     wooId: String(res.data?.id || wooId),
     imageCount: savedImages.length || images.length,
   };
+}
+
+/**
+ * Only clean & update product description on WooCommerce (does not touch images, price, stock, or variations).
+ */
+export async function updateWooProductDescription(shopConfig, product, opts = {}) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret) {
+    return { success: false, message: "Thiếu thông tin kết nối WooCommerce" };
+  }
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const pricingConfig = opts.pricingConfig || {};
+  const children = Array.isArray(product?.children) && product.children.length > 0
+    ? product.children
+    : Array.isArray(product?.children_models) && product.children_models.length > 0
+      ? product.children_models
+      : [];
+
+  let wooId = String(product?.wooId || "").trim();
+  if (!wooId) {
+    wooId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
+  }
+  if (!wooId) {
+    return { success: false, skipped: true, message: "Sản phẩm chưa có trên WooCommerce" };
+  }
+
+  const getProduct = async (targetWooId) => {
+    const url = buildAuthWooUrl(wooUrl, `products/${targetWooId}`, consumerKey, consumerSecret, {
+      _fields: "id,description",
+    });
+    return wooFetch(url, { method: "GET", headers: { Authorization: auth } }, 30000);
+  };
+
+  let getRes = await getProduct(wooId);
+  if (!getRes.ok) {
+    const code = String(getRes.data?.code || "");
+    const msg = String(getRes.data?.message || "");
+    const isInvalidId =
+      getRes.status === 404 ||
+      /invalid_id/i.test(code) ||
+      /ID không hợp lệ|Invalid ID/i.test(msg);
+    if (isInvalidId) {
+      const resolvedId = await resolveExistingWooProductId(wooUrl, consumerKey, consumerSecret, auth, product, children);
+      if (resolvedId && resolvedId !== wooId) {
+        wooId = resolvedId;
+        getRes = await getProduct(wooId);
+      } else {
+        return { success: false, skipped: true, message: "Sản phẩm cũ đã bị xóa trên WooCommerce" };
+      }
+    }
+  }
+  if (!getRes.ok) {
+    const errMsg = getRes.data?.message || getRes.data?.code || `HTTP ${getRes.status}`;
+    return { success: false, message: `WooCommerce lỗi đọc mô tả (GET products/${wooId}): ${errMsg}` };
+  }
+
+  const currentDesc = String(getRes.data?.description ?? product?.description ?? "");
+  const { text: cleanedDesc, removedCount } = cleanShopeeDescription(
+    currentDesc,
+    pricingConfig.descriptionFilterRules,
+    pricingConfig.enableDescriptionFilter !== false,
+  );
+  if (removedCount === 0 || cleanedDesc === currentDesc.trim()) {
+    return { success: true, skipped: true, wooId, removedCount: 0 };
+  }
+
+  const putUrl = buildAuthWooUrl(wooUrl, `products/${wooId}`, consumerKey, consumerSecret);
+  const putRes = await wooFetch(
+    putUrl,
+    { method: "PUT", headers: { Authorization: auth }, body: JSON.stringify({ description: cleanedDesc }) },
+    45000,
+  );
+  if (!putRes.ok) {
+    const errMsg = putRes.data?.message || putRes.data?.code || `HTTP ${putRes.status}`;
+    return { success: false, message: `WooCommerce lỗi cập nhật mô tả (PUT products/${wooId}): ${errMsg}` };
+  }
+  return { success: true, wooId: String(putRes.data?.id || wooId), removedCount };
 }
 
 /**

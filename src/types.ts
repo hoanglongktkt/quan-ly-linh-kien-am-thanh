@@ -418,6 +418,13 @@ export interface ChannelSettings {
     showStrikePrice?: boolean;
     defaultCategoryName?: string;
     autoSyncEnabled?: boolean;
+    enableDescriptionFilter?: boolean;
+    descriptionFilterRules?: Array<{
+      name: string;
+      start: string;
+      end: string;
+      active: boolean;
+    }>;
   };
   shops?: ConnectedShop[];
 }

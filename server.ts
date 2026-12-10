@@ -26114,6 +26114,19 @@ async function startServer() {
     }
   });
 
+  app.post("/api/woocommerce/products/clean-descriptions", authMiddleware, async (req: any, res: any) => {
+    try {
+      const result = await wooProductSync.startCleanDescriptionsSync({
+        shopId: req.body?.shopId,
+        onlyShopee: req.body?.onlyShopee !== false,
+        pricingConfig: req.body?.pricingConfig,
+      });
+      return res.status(result.alreadyRunning ? 409 : result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || "Lỗi khởi chạy lọc mô tả WooCommerce" });
+    }
+  });
+
   app.post("/api/woocommerce/products/stop-sync", authMiddleware, (_req: any, res: any) => {
     return res.status(200).json(wooProductSync.stopFullSync());
   });

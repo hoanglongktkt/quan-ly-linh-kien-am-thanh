@@ -187,13 +187,32 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
   const [isTestingLogistics, setIsTestingLogistics] = useState<'ghn' | 'spx' | null>(null);
 
   // WooCommerce Product Sync Config & Job States
+  const DEFAULT_DESC_FILTER_RULES = [
+    {
+      name: 'Nội quy chung của shop',
+      start: '📌 QUY ĐỊNH MUA HÀNG',
+      end: 'Xin cảm ơn quý khách',
+      active: true,
+    },
+  ];
   const [wooSyncConfig, setWooSyncConfig] = useState(() => ({
     discountPercent: settings.wooSyncConfig?.discountPercent ?? 25,
     roundUnit: settings.wooSyncConfig?.roundUnit ?? 1000,
     showStrikePrice: settings.wooSyncConfig?.showStrikePrice !== false,
     defaultCategoryName: settings.wooSyncConfig?.defaultCategoryName || 'Tất cả sản phẩm',
     autoSyncEnabled: settings.wooSyncConfig?.autoSyncEnabled !== false,
+    enableDescriptionFilter: settings.wooSyncConfig?.enableDescriptionFilter !== false,
+    descriptionFilterRules:
+      Array.isArray(settings.wooSyncConfig?.descriptionFilterRules) && settings.wooSyncConfig.descriptionFilterRules.length > 0
+        ? settings.wooSyncConfig.descriptionFilterRules
+        : DEFAULT_DESC_FILTER_RULES,
   }));
+  const [newDescRuleStart, setNewDescRuleStart] = useState('📌 QUY ĐỊNH MUA HÀNG');
+  const [newDescRuleEnd, setNewDescRuleEnd] = useState('Xin cảm ơn quý khách');
+  const [showDescFilterTester, setShowDescFilterTester] = useState(false);
+  const [sampleRawDesc, setSampleRawDesc] = useState(
+    'Mạch công suất TPA3255 chính hãng.\nCông suất: 2 x 260W.\nĐiện áp: 36V–48V.\n\n📌 QUY ĐỊNH MUA HÀNG\n- Vui lòng quay video khi mở hàng.\n- Shop không giải quyết khi không có video.\nXin cảm ơn quý khách\n\nBảo hành sản phẩm 6 tháng.',
+  );
   const [wooSyncJob, setWooSyncJob] = useState<{
     running: boolean;
     phase?: string;
@@ -576,8 +595,77 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
       showStrikePrice: settings.wooSyncConfig?.showStrikePrice !== false,
       defaultCategoryName: settings.wooSyncConfig?.defaultCategoryName || 'Tất cả sản phẩm',
       autoSyncEnabled: settings.wooSyncConfig?.autoSyncEnabled !== false,
+      enableDescriptionFilter: settings.wooSyncConfig?.enableDescriptionFilter !== false,
+      descriptionFilterRules:
+        Array.isArray(settings.wooSyncConfig?.descriptionFilterRules) && settings.wooSyncConfig.descriptionFilterRules.length > 0
+          ? settings.wooSyncConfig.descriptionFilterRules
+          : DEFAULT_DESC_FILTER_RULES,
     });
   }, [settings.wooSyncConfig]);
+
+  const previewCleanedDescription = (() => {
+    if (!wooSyncConfig.enableDescriptionFilter) {
+      return { text: sampleRawDesc, removedCount: 0 };
+    }
+    let text = sampleRawDesc;
+    let removedCount = 0;
+    for (const rule of wooSyncConfig.descriptionFilterRules) {
+      if (!rule.active) continue;
+      const start = rule.start.trim();
+      const end = rule.end.trim();
+      if (!start || !end) continue;
+      const lowerStart = start.toLowerCase();
+      const lowerEnd = end.toLowerCase();
+      for (let guard = 0; guard < 20; guard++) {
+        const lowerText = text.toLowerCase();
+        const startPos = lowerText.indexOf(lowerStart);
+        if (startPos < 0) break;
+        const endPos = lowerText.indexOf(lowerEnd, startPos + lowerStart.length);
+        if (endPos < 0) break;
+        text = text.slice(0, startPos) + text.slice(endPos + lowerEnd.length);
+        removedCount++;
+      }
+    }
+    return { text: text.replace(/\n{3,}/g, '\n\n').trim(), removedCount };
+  })();
+
+  const handleAddDescFilterRule = () => {
+    const start = newDescRuleStart.trim();
+    const end = newDescRuleEnd.trim();
+    if (!start || !end) {
+      alert('Vui lòng nhập đủ Câu bắt đầu và Câu kết thúc đoạn cần xóa.');
+      return;
+    }
+    setWooSyncConfig((prev) => {
+      const exists = prev.descriptionFilterRules.some(
+        (r) => r.start.trim().toLowerCase() === start.toLowerCase() && r.end.trim().toLowerCase() === end.toLowerCase(),
+      );
+      if (exists) return prev;
+      return {
+        ...prev,
+        descriptionFilterRules: [
+          ...prev.descriptionFilterRules,
+          { name: `Mẫu lọc ${prev.descriptionFilterRules.length + 1}`, start, end, active: true },
+        ],
+      };
+    });
+    setNewDescRuleStart('');
+    setNewDescRuleEnd('');
+  };
+
+  const handleToggleDescFilterRule = (idx: number) => {
+    setWooSyncConfig((prev) => ({
+      ...prev,
+      descriptionFilterRules: prev.descriptionFilterRules.map((r, i) => (i === idx ? { ...r, active: !r.active } : r)),
+    }));
+  };
+
+  const handleRemoveDescFilterRule = (idx: number) => {
+    setWooSyncConfig((prev) => ({
+      ...prev,
+      descriptionFilterRules: prev.descriptionFilterRules.filter((_, i) => i !== idx),
+    }));
+  };
 
   useEffect(() => {
     if (!wooSyncJob?.running) return;
@@ -609,6 +697,15 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
           showStrikePrice: Boolean(wooSyncConfig.showStrikePrice),
           defaultCategoryName: wooSyncConfig.defaultCategoryName.trim() || 'Tất cả sản phẩm',
           autoSyncEnabled: Boolean(wooSyncConfig.autoSyncEnabled),
+          enableDescriptionFilter: Boolean(wooSyncConfig.enableDescriptionFilter),
+          descriptionFilterRules: wooSyncConfig.descriptionFilterRules
+            .map((r, idx) => ({
+              name: r.name.trim() || `Mẫu lọc ${idx + 1}`,
+              start: r.start.trim(),
+              end: r.end.trim(),
+              active: r.active !== false,
+            }))
+            .filter((r) => r.start && r.end),
         },
       });
       if (ok) {
@@ -709,6 +806,40 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
       }
     } catch (err: any) {
       alert(err?.message || 'Lỗi khởi chạy cập nhật ảnh WooCommerce.');
+    }
+  };
+
+  const handleStartWooCleanDescriptions = async () => {
+    const activeRules = wooSyncConfig.descriptionFilterRules.filter((r) => r.active && r.start.trim() && r.end.trim());
+    if (!wooSyncConfig.enableDescriptionFilter || activeRules.length === 0) {
+      alert('Vui lòng bật "Tự động lọc nội quy khỏi mô tả" và có ít nhất 1 mẫu lọc đang dùng.');
+      return;
+    }
+    if (
+      !confirm(
+        `Hệ thống sẽ quét và xóa các đoạn nội quy khớp ${activeRules.length} mẫu lọc trong mô tả của toàn bộ sản phẩm đang có trên WooCommerce (giữ nguyên ảnh, giá, tồn kho, biến thể). Tiếp tục?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('admin_token');
+      const res = await apiFetch('/api/woocommerce/products/clean-descriptions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+        body: JSON.stringify({ pricingConfig: wooSyncConfig }),
+      });
+      const data = await parseJsonResponse<any>(res);
+      if (data?.status) {
+        setWooSyncJob(data.status);
+      } else if (!res.ok) {
+        alert(data?.message || 'Không thể bắt đầu lọc mô tả WooCommerce.');
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi khởi chạy lọc mô tả WooCommerce.');
     }
   };
 
@@ -1421,6 +1552,129 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                     />
                     <span>Tự động đẩy giá/tồn sang Web khi sync Shopee</span>
                   </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={wooSyncConfig.enableDescriptionFilter}
+                      onChange={(e) =>
+                        setWooSyncConfig((prev) => ({ ...prev, enableDescriptionFilter: e.target.checked }))
+                      }
+                      className="rounded border-gray-300 text-indigo-600"
+                    />
+                    <span>Tự động lọc nội quy khỏi mô tả khi đẩy lên Web</span>
+                  </label>
+                </div>
+
+                {/* Bộ lọc xóa đoạn nội quy trong mô tả sản phẩm */}
+                <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold text-amber-900">
+                      Bộ lọc xóa đoạn nội quy trong mô tả Shopee ({wooSyncConfig.descriptionFilterRules.length} mẫu)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowDescFilterTester((v) => !v)}
+                      className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                    >
+                      {showDescFilterTester ? 'Ẩn thử nghiệm lọc' : 'Thử nghiệm lọc'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                    <div>
+                      <label className="text-[10px] font-semibold text-gray-600">Câu bắt đầu đoạn cần xóa</label>
+                      <input
+                        type="text"
+                        value={newDescRuleStart}
+                        onChange={(e) => setNewDescRuleStart(e.target.value)}
+                        placeholder="VD: 📌 QUY ĐỊNH MUA HÀNG"
+                        className="w-full mt-0.5 px-2.5 py-1.5 bg-white rounded-lg border border-amber-200 text-xs outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-semibold text-gray-600">Câu kết thúc đoạn cần xóa</label>
+                      <input
+                        type="text"
+                        value={newDescRuleEnd}
+                        onChange={(e) => setNewDescRuleEnd(e.target.value)}
+                        placeholder="VD: Xin cảm ơn quý khách"
+                        className="w-full mt-0.5 px-2.5 py-1.5 bg-white rounded-lg border border-amber-200 text-xs outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddDescFilterRule}
+                      className="px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer"
+                    >
+                      + Lưu mẫu
+                    </button>
+                  </div>
+
+                  {wooSyncConfig.descriptionFilterRules.length > 0 && (
+                    <div className="space-y-1.5">
+                      {wooSyncConfig.descriptionFilterRules.map((rule, idx) => (
+                        <div
+                          key={`${rule.start}-${rule.end}-${idx}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white rounded-lg border border-amber-100 text-[11px]"
+                        >
+                          <div className="min-w-0 flex-1 text-gray-700 break-words">
+                            <span className="font-bold text-gray-900">{rule.name}</span> · Từ “{rule.start}” đến “{rule.end}”
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDescFilterRule(idx)}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                                rule.active ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'
+                              }`}
+                            >
+                              {rule.active ? 'Đang dùng' : 'Đã tắt'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDescFilterRule(idx)}
+                              className="px-1.5 py-0.5 text-rose-600 hover:bg-rose-50 rounded text-[11px] font-bold cursor-pointer"
+                              title="Xóa mẫu lọc"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {showDescFilterTester && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <div className="text-[10px] font-semibold text-gray-600 mb-1">Mô tả gốc từ Shopee (thử nghiệm lọc)</div>
+                        <textarea
+                          rows={5}
+                          value={sampleRawDesc}
+                          onChange={(e) => setSampleRawDesc(e.target.value)}
+                          className="w-full p-2 bg-white rounded-lg border border-gray-200 text-[11px] outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] font-semibold mb-1">
+                          <span className="text-gray-600">Mô tả sạch sau khi lọc</span>
+                          <span className="text-emerald-700">
+                            {!wooSyncConfig.enableDescriptionFilter
+                              ? 'Bộ lọc đang tắt'
+                              : previewCleanedDescription.removedCount > 0
+                                ? `Đã xóa ${previewCleanedDescription.removedCount} đoạn nội quy`
+                                : 'Không tìm thấy đoạn cần xóa'}
+                          </span>
+                        </div>
+                        <textarea
+                          rows={5}
+                          readOnly
+                          value={previewCleanedDescription.text}
+                          className="w-full p-2 bg-gray-50 rounded-lg border border-gray-200 text-[11px] text-gray-700"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1447,6 +1701,14 @@ export default function SettingsView({ settings, onUpdateSettings, logs, onClear
                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
                   >
                     Chỉ cập nhật thêm ảnh SP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartWooCleanDescriptions}
+                    disabled={Boolean(wooSyncJob?.running)}
+                    className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    Lọc xóa mô tả SP trên Web
                   </button>
                   <button
                     type="button"

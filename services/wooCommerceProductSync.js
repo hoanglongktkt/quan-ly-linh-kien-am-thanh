@@ -3,9 +3,11 @@ import {
   ensureWooCategory,
   upsertShopeeProductToWoo,
   updateWooProductImages,
+  updateWooProductDescription,
   batchUpdateWooStockPrice,
   draftAllWooProducts,
   computeWooPrices,
+  DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES,
 } from "./wooCommerce.js";
 import { sleep } from "../utils/concurrency.js";
 
@@ -15,7 +17,22 @@ const DEFAULT_WOO_SYNC_CONFIG = {
   showStrikePrice: true,
   defaultCategoryName: "Tất cả sản phẩm",
   autoSyncEnabled: true,
+  enableDescriptionFilter: true,
+  descriptionFilterRules: DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES,
 };
+
+function sanitizeDescriptionFilterRules(rawRules) {
+  if (!Array.isArray(rawRules)) return DEFAULT_SHOPEE_DESCRIPTION_FILTER_RULES;
+  return rawRules
+    .filter((r) => r && typeof r === "object")
+    .map((r, idx) => ({
+      name: String(r.name || `Mẫu lọc ${idx + 1}`).trim() || `Mẫu lọc ${idx + 1}`,
+      start: String(r.start || "").trim(),
+      end: String(r.end || "").trim(),
+      active: r.active !== false,
+    }))
+    .filter((r) => r.start && r.end);
+}
 
 export function resolveWooProductSyncConfig(channelSettings = {}) {
   const raw = channelSettings?.wooSyncConfig || {};
@@ -27,6 +44,8 @@ export function resolveWooProductSyncConfig(channelSettings = {}) {
     showStrikePrice: raw.showStrikePrice !== false,
     defaultCategoryName: String(raw.defaultCategoryName || DEFAULT_WOO_SYNC_CONFIG.defaultCategoryName).trim() || "Tất cả sản phẩm",
     autoSyncEnabled: raw.autoSyncEnabled !== false,
+    enableDescriptionFilter: raw.enableDescriptionFilter !== false,
+    descriptionFilterRules: sanitizeDescriptionFilterRules(raw.descriptionFilterRules),
   };
 }
 
@@ -494,6 +513,145 @@ export function createWooCommerceProductSync(deps) {
     }
   }
 
+  async function startCleanDescriptionsSync(opts = {}) {
+    if (activeJob?.running) {
+      return { success: false, alreadyRunning: true, status: getStatus(), message: "Một tiến trình đồng bộ WooCommerce đang chạy." };
+    }
+    const { shop, settings } = pickConnectedWooShop(opts.shopId);
+    if (!shop) {
+      return { success: false, message: "Chưa kết nối shop WooCommerce nào." };
+    }
+
+    const baseConfig = resolveWooProductSyncConfig(settings);
+    const pricingConfig = {
+      ...baseConfig,
+      ...(opts.pricingConfig || {}),
+      enableDescriptionFilter: opts.pricingConfig?.enableDescriptionFilter !== undefined
+        ? Boolean(opts.pricingConfig.enableDescriptionFilter)
+        : baseConfig.enableDescriptionFilter,
+      descriptionFilterRules: Array.isArray(opts.pricingConfig?.descriptionFilterRules)
+        ? sanitizeDescriptionFilterRules(opts.pricingConfig.descriptionFilterRules)
+        : baseConfig.descriptionFilterRules,
+    };
+
+    if (!pricingConfig.enableDescriptionFilter || !pricingConfig.descriptionFilterRules.length) {
+      return { success: false, message: "Bộ lọc nội quy đang tắt hoặc chưa có mẫu lọc nào đang bật." };
+    }
+
+    const onlyShopee = opts.onlyShopee !== false;
+    const allProducts = await deps.loadProducts();
+    const filtered = allProducts.filter((p) => {
+      if (!p) return false;
+      if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
+      return true;
+    });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => Boolean(p?.wooId || p?.sku || p?.parentSku));
+
+    cancelRequested = false;
+    activeJob = {
+      running: true,
+      phase: "starting",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      shopName: shop.shopName,
+      total: candidates.length,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: groupedAll.length - candidates.length,
+      errors: [],
+      message: `Chuẩn bị lọc xóa nội quy mô tả cho ${candidates.length} sản phẩm trên ${shop.shopName}...`,
+    };
+
+    setImmediate(() => {
+      void runCleanDescriptionsJob(shop, pricingConfig, candidates).catch((err) => {
+        if (activeJob) {
+          activeJob.running = false;
+          activeJob.phase = "error";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = err?.message || "Lọc mô tả WooCommerce lỗi.";
+        }
+      });
+    });
+
+    return { success: true, started: true, status: getStatus() };
+  }
+
+  async function runCleanDescriptionsJob(shop, pricingConfig, candidates) {
+    try {
+      activeJob.phase = "syncing";
+      const SAVE_BATCH_SIZE = 10;
+      const dirtyRows = [];
+
+      for (let i = 0; i < candidates.length; i++) {
+        if (cancelRequested) {
+          if (dirtyRows.length > 0) {
+            await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+          }
+          activeJob.running = false;
+          activeJob.phase = "stopped";
+          activeJob.finishedAt = new Date().toISOString();
+          activeJob.message = `Đã dừng lọc mô tả ở ${activeJob.processed}/${candidates.length} (Đã lọc: ${activeJob.succeeded}, Không cần đổi: ${activeJob.skipped}, Lỗi: ${activeJob.failed}).`;
+          return;
+        }
+
+        const product = candidates[i];
+        activeJob.message = `Đang lọc mô tả (${i + 1}/${candidates.length}): ${String(product.title || product.sku || "").slice(0, 50)}`;
+
+        try {
+          const res = await updateWooProductDescription(shop, product, { pricingConfig });
+          if (res.success && !res.skipped) {
+            if (res.wooId && res.wooId !== product.wooId) {
+              dirtyRows.push({ ...product, wooId: String(res.wooId) });
+            }
+            activeJob.succeeded++;
+          } else if (res.skipped) {
+            activeJob.skipped++;
+          } else {
+            activeJob.failed++;
+            if (activeJob.errors.length < 30) {
+              activeJob.errors.push({
+                sku: product.sku || product.id,
+                title: product.title || "",
+                message: res.message || "Lỗi lọc mô tả",
+              });
+            }
+          }
+        } catch (err) {
+          activeJob.failed++;
+          if (activeJob.errors.length < 30) {
+            activeJob.errors.push({
+              sku: product.sku || product.id,
+              title: product.title || "",
+              message: err?.message || String(err),
+            });
+          }
+        }
+
+        activeJob.processed++;
+        if (dirtyRows.length >= SAVE_BATCH_SIZE) {
+          await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+        }
+        await sleep(160);
+      }
+
+      if (dirtyRows.length > 0) {
+        await deps.upsertProducts(dirtyRows.splice(0, dirtyRows.length));
+      }
+
+      activeJob.running = false;
+      activeJob.phase = "done";
+      activeJob.finishedAt = new Date().toISOString();
+      activeJob.message = `Hoàn tất lọc mô tả: ${activeJob.succeeded} SP đã xóa nội quy, ${activeJob.skipped} bỏ qua, ${activeJob.failed} lỗi.`;
+    } catch (err) {
+      activeJob.running = false;
+      activeJob.phase = "error";
+      activeJob.finishedAt = new Date().toISOString();
+      activeJob.message = err?.message || "Lỗi lọc mô tả WooCommerce.";
+    }
+  }
+
   async function runFullSyncJob(shop, pricingConfig, candidates, forceResync, transformImageUrl) {
     try {
       activeJob.phase = "category";
@@ -652,6 +810,7 @@ export function createWooCommerceProductSync(deps) {
     draftOldProducts,
     startFullSync,
     startImagesSync,
+    startCleanDescriptionsSync,
     syncChangedStockPrices,
   };
 }
