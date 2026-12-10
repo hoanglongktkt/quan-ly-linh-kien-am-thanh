@@ -127,16 +127,27 @@ export default async function handler(req, res) {
       ) {
         return res.status(403).send('forbidden image host');
       }
-      const upstream = await fetch(targetUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
-          Referer: 'https://shopee.vn/',
-        },
-      });
-      if (!upstream.ok) {
-        return res.status(upstream.status).send('upstream error');
+      const candidates = [targetUrl];
+      if (/^https:\/\/cf\.shopee\.vn\/file\//i.test(targetUrl)) {
+        candidates.push(targetUrl.replace(/^https:\/\/cf\.shopee\.vn\/file\//i, 'https://down-vn.img.susercontent.com/file/'));
+      }
+      let upstream = null;
+      for (const candidateUrl of candidates) {
+        const attempt = await fetch(candidateUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+            Referer: 'https://shopee.vn/',
+          },
+        });
+        if (attempt.ok) {
+          upstream = attempt;
+          break;
+        }
+      }
+      if (!upstream) {
+        return res.status(404).send('upstream error');
       }
       const rawCt = String(upstream.headers.get('content-type') || 'image/jpeg').toLowerCase();
       const ct = rawCt.startsWith('image/') ? rawCt : 'image/jpeg';

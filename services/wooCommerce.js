@@ -840,14 +840,16 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
 
   const images = [];
   if (includeImages) {
+    const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
     const rawUrls = [
       ...(Array.isArray(product?.images) ? product.images : []),
       product?.imageUrl,
       product?.avatarUrl,
+      ...childUrls,
     ]
       .map((u) => (typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()))
       .filter((u) => /^https?:\/\//i.test(u));
-    const uniqueUrls = [...new Set(rawUrls)].slice(0, 8);
+    const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
     uniqueUrls.forEach((src, position) => {
       const mapped = resolveWooImageSrc(src, transformImageUrl);
       if (mapped) images.push({ src: mapped, position });
@@ -892,18 +894,38 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     let res = await wooFetch(
       url,
       { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
-      45000,
+      60000,
     );
     if (!res.ok && simplePayload.images?.length) {
       const msg = String(res.data?.message || "");
       if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-        const noImgPayload = { ...simplePayload };
-        delete noImgPayload.images;
+        // Fallback: try raw URLs first, or at most first image, before stripping images
+        const rawFallbackImages = (simplePayload.images || []).slice(0, 1).map((img, position) => {
+          const orig = [
+            ...(Array.isArray(product?.images) ? product.images : []),
+            product?.imageUrl,
+            product?.avatarUrl,
+          ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
+          return orig ? { src: orig.trim(), position } : img;
+        });
         res = await wooFetch(
           url,
-          { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          {
+            method,
+            headers: { Authorization: auth },
+            body: JSON.stringify({ ...simplePayload, images: rawFallbackImages }),
+          },
           45000,
         );
+        if (!res.ok) {
+          const noImgPayload = { ...simplePayload };
+          delete noImgPayload.images;
+          res = await wooFetch(
+            url,
+            { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+            45000,
+          );
+        }
       }
     }
     if (!res.ok) {
@@ -939,18 +961,36 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   let parentRes = await wooFetch(
     parentUrl,
     { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
-    45000,
+    60000,
   );
   if (!parentRes.ok && variablePayload.images?.length) {
     const msg = String(parentRes.data?.message || "");
     if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-      const noImgPayload = { ...variablePayload };
-      delete noImgPayload.images;
-      parentRes = await wooFetch(
-        parentUrl,
-        { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
-        45000,
-      );
+      const orig = [
+        ...(Array.isArray(product?.images) ? product.images : []),
+        product?.imageUrl,
+        product?.avatarUrl,
+      ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
+      if (orig) {
+        parentRes = await wooFetch(
+          parentUrl,
+          {
+            method: parentMethod,
+            headers: { Authorization: auth },
+            body: JSON.stringify({ ...variablePayload, images: [{ src: orig.trim(), position: 0 }] }),
+          },
+          45000,
+        );
+      }
+      if (!parentRes.ok) {
+        const noImgPayload = { ...variablePayload };
+        delete noImgPayload.images;
+        parentRes = await wooFetch(
+          parentUrl,
+          { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          45000,
+        );
+      }
     }
   }
   if (!parentRes.ok || !parentRes.data?.id) {
@@ -1009,11 +1049,28 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       ...(createSlice.length > 0 ? { create: createSlice.map((x) => x.payload) } : {}),
       ...(updateSlice.length > 0 ? { update: updateSlice.map((x) => x.payload) } : {}),
     };
-    const varRes = await wooFetch(
+    let varRes = await wooFetch(
       batchUrl,
       { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
-      45000,
+      60000,
     );
+    if (!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || ""))) {
+      const stripVarImage = (list) =>
+        list.map(({ child, payload }) => {
+          const next = { ...payload };
+          delete next.image;
+          return { child, payload: next };
+        });
+      const noImgBody = {
+        ...(createSlice.length > 0 ? { create: stripVarImage(createSlice).map((x) => x.payload) } : {}),
+        ...(updateSlice.length > 0 ? { update: stripVarImage(updateSlice).map((x) => x.payload) } : {}),
+      };
+      varRes = await wooFetch(
+        batchUrl,
+        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(noImgBody) },
+        60000,
+      );
+    }
     if (!varRes.ok) {
       const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
       return {

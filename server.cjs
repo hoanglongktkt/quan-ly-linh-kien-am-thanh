@@ -77356,12 +77356,14 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
   const images = [];
   if (includeImages) {
+    const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
     const rawUrls = [
       ...Array.isArray(product?.images) ? product.images : [],
       product?.imageUrl,
-      product?.avatarUrl
+      product?.avatarUrl,
+      ...childUrls
     ].map((u) => typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()).filter((u) => /^https?:\/\//i.test(u));
-    const uniqueUrls = [...new Set(rawUrls)].slice(0, 8);
+    const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
     uniqueUrls.forEach((src, position) => {
       const mapped = resolveWooImageSrc(src, transformImageUrl);
       if (mapped) images.push({ src: mapped, position });
@@ -77399,18 +77401,37 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     let res = await wooFetch(
       url2,
       { method, headers: { Authorization: auth }, body: JSON.stringify(simplePayload) },
-      45e3
+      6e4
     );
     if (!res.ok && simplePayload.images?.length) {
       const msg = String(res.data?.message || "");
       if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-        const noImgPayload = { ...simplePayload };
-        delete noImgPayload.images;
+        const rawFallbackImages = (simplePayload.images || []).slice(0, 1).map((img, position) => {
+          const orig = [
+            ...Array.isArray(product?.images) ? product.images : [],
+            product?.imageUrl,
+            product?.avatarUrl
+          ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
+          return orig ? { src: orig.trim(), position } : img;
+        });
         res = await wooFetch(
           url2,
-          { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          {
+            method,
+            headers: { Authorization: auth },
+            body: JSON.stringify({ ...simplePayload, images: rawFallbackImages })
+          },
           45e3
         );
+        if (!res.ok) {
+          const noImgPayload = { ...simplePayload };
+          delete noImgPayload.images;
+          res = await wooFetch(
+            url2,
+            { method, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+            45e3
+          );
+        }
       }
     }
     if (!res.ok) {
@@ -77442,18 +77463,36 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   let parentRes = await wooFetch(
     parentUrl,
     { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(variablePayload) },
-    45e3
+    6e4
   );
   if (!parentRes.ok && variablePayload.images?.length) {
     const msg = String(parentRes.data?.message || "");
     if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-      const noImgPayload = { ...variablePayload };
-      delete noImgPayload.images;
-      parentRes = await wooFetch(
-        parentUrl,
-        { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
-        45e3
-      );
+      const orig = [
+        ...Array.isArray(product?.images) ? product.images : [],
+        product?.imageUrl,
+        product?.avatarUrl
+      ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
+      if (orig) {
+        parentRes = await wooFetch(
+          parentUrl,
+          {
+            method: parentMethod,
+            headers: { Authorization: auth },
+            body: JSON.stringify({ ...variablePayload, images: [{ src: orig.trim(), position: 0 }] })
+          },
+          45e3
+        );
+      }
+      if (!parentRes.ok) {
+        const noImgPayload = { ...variablePayload };
+        delete noImgPayload.images;
+        parentRes = await wooFetch(
+          parentUrl,
+          { method: parentMethod, headers: { Authorization: auth }, body: JSON.stringify(noImgPayload) },
+          45e3
+        );
+      }
     }
   }
   if (!parentRes.ok || !parentRes.data?.id) {
@@ -77502,11 +77541,27 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       ...createSlice.length > 0 ? { create: createSlice.map((x2) => x2.payload) } : {},
       ...updateSlice.length > 0 ? { update: updateSlice.map((x2) => x2.payload) } : {}
     };
-    const varRes = await wooFetch(
+    let varRes = await wooFetch(
       batchUrl,
       { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(body) },
-      45e3
+      6e4
     );
+    if (!varRes.ok && /image|ảnh|remote|từ xa|upload/i.test(String(varRes.data?.message || ""))) {
+      const stripVarImage = (list) => list.map(({ child, payload }) => {
+        const next = { ...payload };
+        delete next.image;
+        return { child, payload: next };
+      });
+      const noImgBody = {
+        ...createSlice.length > 0 ? { create: stripVarImage(createSlice).map((x2) => x2.payload) } : {},
+        ...updateSlice.length > 0 ? { update: stripVarImage(updateSlice).map((x2) => x2.payload) } : {}
+      };
+      varRes = await wooFetch(
+        batchUrl,
+        { method: "POST", headers: { Authorization: auth }, body: JSON.stringify(noImgBody) },
+        6e4
+      );
+    }
     if (!varRes.ok) {
       const errMsg = varRes.data?.message || varRes.data?.code || `HTTP ${varRes.status}`;
       return {
@@ -151389,6 +151444,11 @@ function getItemAvatarUrl(item) {
   const list = item?.image?.image_url_list;
   return Array.isArray(list) && list.length > 0 ? String(list[0]) : void 0;
 }
+function getItemImageUrls(item) {
+  const list = item?.image?.image_url_list;
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((u) => String(u || "").trim()).filter((u) => /^https?:\/\//i.test(u)))];
+}
 function asShopeeArray(value) {
   return Array.isArray(value) ? value : [];
 }
@@ -151465,7 +151525,8 @@ function parseShopeeWeightGrams(item) {
 }
 function buildSingleWarehouseRow(item) {
   const itemId = item?.item_id;
-  const avatarUrl = getItemAvatarUrl(item);
+  const images = getItemImageUrls(item);
+  const avatarUrl = images[0] || getItemAvatarUrl(item);
   const sku = String(item?.item_sku || "").trim() || String(itemId);
   const stock = parseModelStock(item);
   const priceInfo = asShopeeArray(item?.price_info);
@@ -151484,6 +151545,7 @@ function buildSingleWarehouseRow(item) {
     channels: ["shopee"],
     imageUrl: avatarUrl,
     avatarUrl,
+    images,
     description: item?.description || "",
     status: item?.item_status !== "NORMAL" ? "draft" : stock > 0 ? "active" : "out_of_stock",
     shopeeId: String(itemId),
@@ -151494,7 +151556,8 @@ function buildSingleWarehouseRow(item) {
 }
 function buildParentWarehouseRow(item, children) {
   const itemId = item?.item_id;
-  const avatarUrl = getItemAvatarUrl(item);
+  const images = getItemImageUrls(item);
+  const avatarUrl = images[0] || getItemAvatarUrl(item);
   const sku = String(item?.item_sku || "").trim() || String(itemId);
   const safeChildren = asShopeeArray(children).filter((c) => c != null);
   const totalStock = safeChildren.reduce((sum, c) => sum + (Number(c?.stock) || 0), 0);
@@ -151515,6 +151578,7 @@ function buildParentWarehouseRow(item, children) {
     channels: ["shopee"],
     imageUrl: avatarUrl,
     avatarUrl,
+    images,
     description: item?.description || "",
     status: item?.item_status !== "NORMAL" ? "draft" : totalStock > 0 ? "active" : "out_of_stock",
     shopeeId: String(itemId),

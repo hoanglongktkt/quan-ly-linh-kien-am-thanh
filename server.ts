@@ -9538,6 +9538,12 @@ function getItemAvatarUrl(item: any): string | undefined {
   return Array.isArray(list) && list.length > 0 ? String(list[0]) : undefined;
 }
 
+function getItemImageUrls(item: any): string[] {
+  const list = item?.image?.image_url_list;
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((u: any) => String(u || "").trim()).filter((u: string) => /^https?:\/\//i.test(u)))];
+}
+
 /** Ép mọi giá trị Shopee về mảng an toàn — tránh crash `.map` khi API trả object/null. */
 function asShopeeArray<T = any>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
@@ -9626,7 +9632,8 @@ function parseShopeeWeightGrams(item: any): number {
 
 function buildSingleWarehouseRow(item: any): any {
   const itemId = item?.item_id;
-  const avatarUrl = getItemAvatarUrl(item);
+  const images = getItemImageUrls(item);
+  const avatarUrl = images[0] || getItemAvatarUrl(item);
   const sku = String(item?.item_sku || "").trim() || String(itemId);
   const stock = parseModelStock(item);
   const priceInfo = asShopeeArray(item?.price_info);
@@ -9649,6 +9656,7 @@ function buildSingleWarehouseRow(item: any): any {
     channels: ["shopee"],
     imageUrl: avatarUrl,
     avatarUrl,
+    images,
     description: item?.description || "",
     status: item?.item_status !== "NORMAL" ? "draft" : (stock > 0 ? "active" : "out_of_stock"),
     shopeeId: String(itemId),
@@ -9661,7 +9669,8 @@ function buildSingleWarehouseRow(item: any): any {
 /** Parent Product + children — mỗi model là 1 child (giữ model_id để đồng bộ tồn). */
 function buildParentWarehouseRow(item: any, children: any[]): any {
   const itemId = item?.item_id;
-  const avatarUrl = getItemAvatarUrl(item);
+  const images = getItemImageUrls(item);
+  const avatarUrl = images[0] || getItemAvatarUrl(item);
   const sku = String(item?.item_sku || "").trim() || String(itemId);
   const safeChildren = asShopeeArray(children).filter((c) => c != null);
   const totalStock = safeChildren.reduce((sum, c) => sum + (Number(c?.stock) || 0), 0);
@@ -9683,6 +9692,7 @@ function buildParentWarehouseRow(item: any, children: any[]): any {
     channels: ["shopee"],
     imageUrl: avatarUrl,
     avatarUrl,
+    images,
     description: item?.description || "",
     status: item?.item_status !== "NORMAL" ? "draft" : (totalStock > 0 ? "active" : "out_of_stock"),
     shopeeId: String(itemId),
