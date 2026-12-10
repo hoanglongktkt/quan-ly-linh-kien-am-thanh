@@ -77343,6 +77343,59 @@ function resolveWooImageSrc(rawUrl, transformImageUrl) {
   if (!/^https?:\/\//i.test(clean)) return "";
   return typeof transformImageUrl === "function" ? transformImageUrl(clean) : clean;
 }
+async function uploadImagesToWpMedia(shopConfig, imageUrls = []) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret || !imageUrls.length) return [];
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const mediaEndpoint = `${String(wooUrl).replace(/\/$/, "")}/wp-json/wp/v2/media`;
+  const uploadedIds = [];
+  for (let idx = 0; idx < imageUrls.length; idx++) {
+    const rawUrl = String(imageUrls[idx] || "").trim();
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+    try {
+      const candidates = [rawUrl];
+      if (/^https:\/\/cf\.shopee\.vn\/file\//i.test(rawUrl)) {
+        candidates.push(
+          rawUrl.replace(/^https:\/\/cf\.shopee\.vn\/file\//i, "https://down-vn.img.susercontent.com/file/")
+        );
+      }
+      let imgRes = null;
+      for (const cUrl of candidates) {
+        const attempt = await fetch(cUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            Accept: "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+            Referer: "https://shopee.vn/"
+          }
+        });
+        if (attempt.ok) {
+          imgRes = attempt;
+          break;
+        }
+      }
+      if (!imgRes) continue;
+      const rawCt = String(imgRes.headers.get("content-type") || "image/jpeg").toLowerCase();
+      const ct = rawCt.startsWith("image/") ? rawCt.split(";")[0].trim() : "image/jpeg";
+      const ext = ct.includes("png") ? "png" : ct.includes("webp") ? "webp" : "jpg";
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (buf.length === 0) continue;
+      const uploadRes = await fetch(mediaEndpoint, {
+        method: "POST",
+        headers: {
+          Authorization: auth,
+          "Content-Type": ct,
+          "Content-Disposition": `attachment; filename="shopee-${Date.now()}-${idx}.${ext}"`
+        },
+        body: buf
+      });
+      if (!uploadRes.ok) continue;
+      const json2 = await uploadRes.json().catch(() => null);
+      if (json2?.id) uploadedIds.push(Number(json2.id));
+    } catch {
+    }
+  }
+  return uploadedIds;
+}
 async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
   if (!wooUrl || !consumerKey || !consumerSecret) {
@@ -77355,6 +77408,7 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   const categoryIds = Array.isArray(opts.categoryIds) ? opts.categoryIds : [];
   const children = Array.isArray(product?.children) && product.children.length > 0 ? product.children : Array.isArray(product?.children_models) && product.children_models.length > 0 ? product.children_models : [];
   const images = [];
+  let uniqueUrls = [];
   if (includeImages) {
     const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
     const rawUrls = [
@@ -77363,7 +77417,7 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       product?.avatarUrl,
       ...childUrls
     ].map((u) => typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()).filter((u) => /^https?:\/\//i.test(u));
-    const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
+    uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
     uniqueUrls.forEach((src, position) => {
       const mapped = resolveWooImageSrc(src, transformImageUrl);
       if (mapped) images.push({ src: mapped, position });
@@ -77406,23 +77460,33 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     if (!res.ok && simplePayload.images?.length) {
       const msg = String(res.data?.message || "");
       if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-        const rawFallbackImages = (simplePayload.images || []).slice(0, 1).map((img, position) => {
-          const orig = [
-            ...Array.isArray(product?.images) ? product.images : [],
-            product?.imageUrl,
-            product?.avatarUrl
-          ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
-          return orig ? { src: orig.trim(), position } : img;
-        });
-        res = await wooFetch(
-          url2,
-          {
-            method,
-            headers: { Authorization: auth },
-            body: JSON.stringify({ ...simplePayload, images: rawFallbackImages })
-          },
-          45e3
-        );
+        const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+        if (uploadedIds.length > 0) {
+          res = await wooFetch(
+            url2,
+            {
+              method,
+              headers: { Authorization: auth },
+              body: JSON.stringify({
+                ...simplePayload,
+                images: uploadedIds.map((id, position) => ({ id, position }))
+              })
+            },
+            6e4
+          );
+        }
+        if (!res.ok) {
+          const rawFallbackImages = uniqueUrls.slice(0, 10).map((src, position) => ({ src, position }));
+          res = await wooFetch(
+            url2,
+            {
+              method,
+              headers: { Authorization: auth },
+              body: JSON.stringify({ ...simplePayload, images: rawFallbackImages })
+            },
+            6e4
+          );
+        }
         if (!res.ok) {
           const noImgPayload = { ...simplePayload };
           delete noImgPayload.images;
@@ -77468,21 +77532,34 @@ async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   if (!parentRes.ok && variablePayload.images?.length) {
     const msg = String(parentRes.data?.message || "");
     if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-      const orig = [
-        ...Array.isArray(product?.images) ? product.images : [],
-        product?.imageUrl,
-        product?.avatarUrl
-      ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
-      if (orig) {
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+      if (uploadedIds.length > 0) {
         parentRes = await wooFetch(
           parentUrl,
           {
             method: parentMethod,
             headers: { Authorization: auth },
-            body: JSON.stringify({ ...variablePayload, images: [{ src: orig.trim(), position: 0 }] })
+            body: JSON.stringify({
+              ...variablePayload,
+              images: uploadedIds.map((id, position) => ({ id, position }))
+            })
           },
-          45e3
+          6e4
         );
+      }
+      if (!parentRes.ok) {
+        const rawFallbackImages = uniqueUrls.slice(0, 10).map((src, position) => ({ src, position }));
+        if (rawFallbackImages.length > 0) {
+          parentRes = await wooFetch(
+            parentUrl,
+            {
+              method: parentMethod,
+              headers: { Authorization: auth },
+              body: JSON.stringify({ ...variablePayload, images: rawFallbackImages })
+            },
+            6e4
+          );
+        }
       }
       if (!parentRes.ok) {
         const noImgPayload = { ...variablePayload };
@@ -142777,6 +142854,94 @@ function buildProductWooSyncHash(product, pricingConfig) {
   }));
   return import_node_crypto12.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
+function groupFlatShopeeProductsForWoo(products = []) {
+  const byItemId = /* @__PURE__ */ new Map();
+  const order = [];
+  for (const p of products) {
+    if (!p) continue;
+    const itemId = String(
+      p.shopeeItemId || String(p.id || "").match(/^shopee-item-(\d+)/)?.[1] || ""
+    ).trim();
+    if (!itemId) {
+      order.push({ kind: "single", row: p });
+      continue;
+    }
+    if (!byItemId.has(itemId)) {
+      const bucket = { itemId, rows: [] };
+      byItemId.set(itemId, bucket);
+      order.push({ kind: "group", bucket });
+    }
+    byItemId.get(itemId).rows.push(p);
+  }
+  const grouped = [];
+  for (const entry of order) {
+    if (entry.kind === "single") {
+      grouped.push(entry.row);
+      continue;
+    }
+    const { itemId, rows } = entry.bucket;
+    const existingChildren = rows.flatMap(
+      (r2) => Array.isArray(r2.children) && r2.children.length > 0 ? r2.children : Array.isArray(r2.children_models) && r2.children_models.length > 0 ? r2.children_models : []
+    );
+    if (rows.length === 1 && existingChildren.length === 0 && !rows[0].shopeeModelId) {
+      grouped.push(rows[0]);
+      continue;
+    }
+    const parentCandidate = rows.find((r2) => !r2.shopeeModelId) || rows[0];
+    const childRows = existingChildren.length > 0 ? existingChildren : rows.filter((r2) => Boolean(r2.shopeeModelId || r2.modelName || r2.tierLabels?.length));
+    const uniqueChildren = [];
+    const seenChildKeys = /* @__PURE__ */ new Set();
+    for (const c of childRows) {
+      const key = String(c.shopeeModelId || c.id || c.sku || "").trim();
+      if (key && seenChildKeys.has(key)) continue;
+      if (key) seenChildKeys.add(key);
+      uniqueChildren.push(c);
+    }
+    if (uniqueChildren.length === 0) {
+      grouped.push(parentCandidate);
+      continue;
+    }
+    const allImages = [];
+    const seenImgs = /* @__PURE__ */ new Set();
+    for (const r2 of [parentCandidate, ...rows, ...uniqueChildren]) {
+      const imgs = [
+        ...Array.isArray(r2?.images) ? r2.images : [],
+        r2?.imageUrl,
+        r2?.avatarUrl
+      ];
+      for (const u of imgs) {
+        const clean = typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim();
+        if (clean && /^https?:\/\//i.test(clean) && !seenImgs.has(clean)) {
+          seenImgs.add(clean);
+          allImages.push(clean);
+        }
+      }
+    }
+    const baseTitle = (() => {
+      const rawTitle = String(parentCandidate.title || "").trim();
+      if (parentCandidate.shopeeModelId && parentCandidate.modelName) {
+        const suffix = ` - ${String(parentCandidate.modelName).trim()}`;
+        if (rawTitle.endsWith(suffix)) return rawTitle.slice(0, -suffix.length).trim();
+      }
+      return rawTitle || `Shopee ${itemId}`;
+    })();
+    const prices = uniqueChildren.map((c) => Number(c?.sellingPrice) || 0).filter((n) => n > 0);
+    const totalStock = uniqueChildren.reduce((s2, c) => s2 + Math.max(0, Number(c?.stock) || 0), 0);
+    grouped.push({
+      ...parentCandidate,
+      id: `shopee-item-${itemId}`,
+      title: baseTitle,
+      sku: String(parentCandidate.parentSku || (!parentCandidate.shopeeModelId ? parentCandidate.sku : "") || `SP-${itemId}`).trim(),
+      sellingPrice: prices.length ? Math.min(...prices) : Number(parentCandidate.sellingPrice) || 0,
+      stock: totalStock,
+      images: allImages,
+      imageUrl: allImages[0] || parentCandidate.imageUrl,
+      avatarUrl: allImages[0] || parentCandidate.avatarUrl,
+      children: uniqueChildren
+    });
+  }
+  return grouped;
+}
 function createWooCommerceProductSync(deps23) {
   let activeJob = null;
   let cancelRequested = false;
@@ -142826,12 +142991,13 @@ function createWooCommerceProductSync(deps23) {
     const forceResync = opts.forceResync === true;
     const onlyShopee = opts.onlyShopee !== false;
     const allProducts = await deps23.loadProducts();
-    const candidates = allProducts.filter((p) => {
+    const filtered = allProducts.filter((p) => {
       if (!p) return false;
       if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
-      if (!forceResync && p.wooId) return false;
       return true;
     });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => forceResync ? true : !p.wooId);
     cancelRequested = false;
     activeJob = {
       running: true,

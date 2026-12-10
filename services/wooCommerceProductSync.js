@@ -50,6 +50,116 @@ export function buildProductWooSyncHash(product, pricingConfig) {
   return crypto.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
 
+export function groupFlatShopeeProductsForWoo(products = []) {
+  const byItemId = new Map();
+  const order = [];
+
+  for (const p of products) {
+    if (!p) continue;
+    const itemId = String(
+      p.shopeeItemId ||
+      String(p.id || "").match(/^shopee-item-(\d+)/)?.[1] ||
+      "",
+    ).trim();
+
+    if (!itemId) {
+      order.push({ kind: "single", row: p });
+      continue;
+    }
+
+    if (!byItemId.has(itemId)) {
+      const bucket = { itemId, rows: [] };
+      byItemId.set(itemId, bucket);
+      order.push({ kind: "group", bucket });
+    }
+    byItemId.get(itemId).rows.push(p);
+  }
+
+  const grouped = [];
+  for (const entry of order) {
+    if (entry.kind === "single") {
+      grouped.push(entry.row);
+      continue;
+    }
+    const { itemId, rows } = entry.bucket;
+    const existingChildren = rows.flatMap((r) =>
+      Array.isArray(r.children) && r.children.length > 0
+        ? r.children
+        : Array.isArray(r.children_models) && r.children_models.length > 0
+          ? r.children_models
+          : [],
+    );
+
+    if (rows.length === 1 && existingChildren.length === 0 && !rows[0].shopeeModelId) {
+      grouped.push(rows[0]);
+      continue;
+    }
+
+    const parentCandidate = rows.find((r) => !r.shopeeModelId) || rows[0];
+    const childRows = existingChildren.length > 0
+      ? existingChildren
+      : rows.filter((r) => Boolean(r.shopeeModelId || r.modelName || r.tierLabels?.length));
+
+    const uniqueChildren = [];
+    const seenChildKeys = new Set();
+    for (const c of childRows) {
+      const key = String(c.shopeeModelId || c.id || c.sku || "").trim();
+      if (key && seenChildKeys.has(key)) continue;
+      if (key) seenChildKeys.add(key);
+      uniqueChildren.push(c);
+    }
+
+    if (uniqueChildren.length === 0) {
+      grouped.push(parentCandidate);
+      continue;
+    }
+
+    const allImages = [];
+    const seenImgs = new Set();
+    for (const r of [parentCandidate, ...rows, ...uniqueChildren]) {
+      const imgs = [
+        ...(Array.isArray(r?.images) ? r.images : []),
+        r?.imageUrl,
+        r?.avatarUrl,
+      ];
+      for (const u of imgs) {
+        const clean = typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim();
+        if (clean && /^https?:\/\//i.test(clean) && !seenImgs.has(clean)) {
+          seenImgs.add(clean);
+          allImages.push(clean);
+        }
+      }
+    }
+
+    const baseTitle = (() => {
+      const rawTitle = String(parentCandidate.title || "").trim();
+      if (parentCandidate.shopeeModelId && parentCandidate.modelName) {
+        const suffix = ` - ${String(parentCandidate.modelName).trim()}`;
+        if (rawTitle.endsWith(suffix)) return rawTitle.slice(0, -suffix.length).trim();
+      }
+      return rawTitle || `Shopee ${itemId}`;
+    })();
+
+    const prices = uniqueChildren.map((c) => Number(c?.sellingPrice) || 0).filter((n) => n > 0);
+    const totalStock = uniqueChildren.reduce((s, c) => s + Math.max(0, Number(c?.stock) || 0), 0);
+
+    grouped.push({
+      ...parentCandidate,
+      id: `shopee-item-${itemId}`,
+      title: baseTitle,
+      sku: String(parentCandidate.parentSku || (!parentCandidate.shopeeModelId ? parentCandidate.sku : "") || `SP-${itemId}`).trim(),
+      sellingPrice: prices.length ? Math.min(...prices) : Number(parentCandidate.sellingPrice) || 0,
+      stock: totalStock,
+      images: allImages,
+      imageUrl: allImages[0] || parentCandidate.imageUrl,
+      avatarUrl: allImages[0] || parentCandidate.avatarUrl,
+      children: uniqueChildren,
+    });
+  }
+
+  return grouped;
+}
+
 /**
  * Create a manager for full catalog sync (Shopee -> WooCommerce) and incremental stock/price updates.
  */
@@ -111,12 +221,13 @@ export function createWooCommerceProductSync(deps) {
     const forceResync = opts.forceResync === true;
     const onlyShopee = opts.onlyShopee !== false;
     const allProducts = await deps.loadProducts();
-    const candidates = allProducts.filter((p) => {
+    const filtered = allProducts.filter((p) => {
       if (!p) return false;
       if (onlyShopee && !(p.shopeeItemId || p.shopeeId || p.channels?.includes("shopee"))) return false;
-      if (!forceResync && p.wooId) return false;
       return true;
     });
+    const groupedAll = groupFlatShopeeProductsForWoo(filtered);
+    const candidates = groupedAll.filter((p) => (forceResync ? true : !p.wooId));
 
     cancelRequested = false;
     activeJob = {

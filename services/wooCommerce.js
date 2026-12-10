@@ -820,6 +820,71 @@ function resolveWooImageSrc(rawUrl, transformImageUrl) {
 }
 
 /**
+ * Download Shopee image in Node.js and upload directly to WordPress Media Library (/wp-json/wp/v2/media)
+ * so WordPress never has to fetch remote URLs itself (bypasses cPanel loopback/hotlink/MIME blocks).
+ */
+async function uploadImagesToWpMedia(shopConfig, imageUrls = []) {
+  const { wooUrl, consumerKey, consumerSecret } = resolveWooCredentials(shopConfig);
+  if (!wooUrl || !consumerKey || !consumerSecret || !imageUrls.length) return [];
+  const auth = buildWooAuthHeader(consumerKey, consumerSecret);
+  const mediaEndpoint = `${String(wooUrl).replace(/\/$/, "")}/wp-json/wp/v2/media`;
+
+  const uploadedIds = [];
+  for (let idx = 0; idx < imageUrls.length; idx++) {
+    const rawUrl = String(imageUrls[idx] || "").trim();
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+
+    try {
+      const candidates = [rawUrl];
+      if (/^https:\/\/cf\.shopee\.vn\/file\//i.test(rawUrl)) {
+        candidates.push(
+          rawUrl.replace(/^https:\/\/cf\.shopee\.vn\/file\//i, "https://down-vn.img.susercontent.com/file/"),
+        );
+      }
+
+      let imgRes = null;
+      for (const cUrl of candidates) {
+        const attempt = await fetch(cUrl, {
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            Accept: "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+            Referer: "https://shopee.vn/",
+          },
+        });
+        if (attempt.ok) {
+          imgRes = attempt;
+          break;
+        }
+      }
+      if (!imgRes) continue;
+
+      const rawCt = String(imgRes.headers.get("content-type") || "image/jpeg").toLowerCase();
+      const ct = rawCt.startsWith("image/") ? rawCt.split(";")[0].trim() : "image/jpeg";
+      const ext = ct.includes("png") ? "png" : ct.includes("webp") ? "webp" : "jpg";
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (buf.length === 0) continue;
+
+      const uploadRes = await fetch(mediaEndpoint, {
+        method: "POST",
+        headers: {
+          Authorization: auth,
+          "Content-Type": ct,
+          "Content-Disposition": `attachment; filename="shopee-${Date.now()}-${idx}.${ext}"`,
+        },
+        body: buf,
+      });
+      if (!uploadRes.ok) continue;
+      const json = await uploadRes.json().catch(() => null);
+      if (json?.id) uploadedIds.push(Number(json.id));
+    } catch {
+      /* skip single failed image */
+    }
+  }
+  return uploadedIds;
+}
+
+/**
  * Create or update a product (simple or variable with all variations) on WooCommerce.
  */
 export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
@@ -839,6 +904,7 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
       : [];
 
   const images = [];
+  let uniqueUrls = [];
   if (includeImages) {
     const childUrls = children.flatMap((c) => [c?.imageUrl, c?.avatarUrl]);
     const rawUrls = [
@@ -849,7 +915,7 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     ]
       .map((u) => (typeof u === "string" ? u.trim() : String(u?.src || u?.url || "").trim()))
       .filter((u) => /^https?:\/\//i.test(u));
-    const uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
+    uniqueUrls = [...new Set(rawUrls)].slice(0, 10);
     uniqueUrls.forEach((src, position) => {
       const mapped = resolveWooImageSrc(src, transformImageUrl);
       if (mapped) images.push({ src: mapped, position });
@@ -899,24 +965,38 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
     if (!res.ok && simplePayload.images?.length) {
       const msg = String(res.data?.message || "");
       if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-        // Fallback: try raw URLs first, or at most first image, before stripping images
-        const rawFallbackImages = (simplePayload.images || []).slice(0, 1).map((img, position) => {
-          const orig = [
-            ...(Array.isArray(product?.images) ? product.images : []),
-            product?.imageUrl,
-            product?.avatarUrl,
-          ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
-          return orig ? { src: orig.trim(), position } : img;
-        });
-        res = await wooFetch(
-          url,
-          {
-            method,
-            headers: { Authorization: auth },
-            body: JSON.stringify({ ...simplePayload, images: rawFallbackImages }),
-          },
-          45000,
-        );
+        // Fallback 1: upload images directly via WP Media REST API (/wp-json/wp/v2/media)
+        const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+        if (uploadedIds.length > 0) {
+          res = await wooFetch(
+            url,
+            {
+              method,
+              headers: { Authorization: auth },
+              body: JSON.stringify({
+                ...simplePayload,
+                images: uploadedIds.map((id, position) => ({ id, position })),
+              }),
+            },
+            60000,
+          );
+        }
+        // Fallback 2: raw Shopee URLs directly
+        if (!res.ok) {
+          const rawFallbackImages = uniqueUrls
+            .slice(0, 10)
+            .map((src, position) => ({ src, position }));
+          res = await wooFetch(
+            url,
+            {
+              method,
+              headers: { Authorization: auth },
+              body: JSON.stringify({ ...simplePayload, images: rawFallbackImages }),
+            },
+            60000,
+          );
+        }
+        // Fallback 3: strip images so product still syncs
         if (!res.ok) {
           const noImgPayload = { ...simplePayload };
           delete noImgPayload.images;
@@ -966,21 +1046,36 @@ export async function upsertShopeeProductToWoo(shopConfig, product, opts = {}) {
   if (!parentRes.ok && variablePayload.images?.length) {
     const msg = String(parentRes.data?.message || "");
     if (/image|ảnh|remote|từ xa|upload/i.test(msg)) {
-      const orig = [
-        ...(Array.isArray(product?.images) ? product.images : []),
-        product?.imageUrl,
-        product?.avatarUrl,
-      ].find((u) => typeof u === "string" && /^https?:\/\//i.test(u));
-      if (orig) {
+      const uploadedIds = await uploadImagesToWpMedia(shopConfig, uniqueUrls);
+      if (uploadedIds.length > 0) {
         parentRes = await wooFetch(
           parentUrl,
           {
             method: parentMethod,
             headers: { Authorization: auth },
-            body: JSON.stringify({ ...variablePayload, images: [{ src: orig.trim(), position: 0 }] }),
+            body: JSON.stringify({
+              ...variablePayload,
+              images: uploadedIds.map((id, position) => ({ id, position })),
+            }),
           },
-          45000,
+          60000,
         );
+      }
+      if (!parentRes.ok) {
+        const rawFallbackImages = uniqueUrls
+          .slice(0, 10)
+          .map((src, position) => ({ src, position }));
+        if (rawFallbackImages.length > 0) {
+          parentRes = await wooFetch(
+            parentUrl,
+            {
+              method: parentMethod,
+              headers: { Authorization: auth },
+              body: JSON.stringify({ ...variablePayload, images: rawFallbackImages }),
+            },
+            60000,
+          );
+        }
       }
       if (!parentRes.ok) {
         const noImgPayload = { ...variablePayload };
