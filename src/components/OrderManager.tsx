@@ -2662,7 +2662,10 @@ export default function OrderManager({
   const [scanBgPendingKeys, setScanBgPendingKeys] = useState<Set<string>>(() => new Set());
   const [scanBgPendingCount, setScanBgPendingCount] = useState(0);
   const [processedCancelAlerts, setProcessedCancelAlerts] = useState<ProcessedCancelAlertItem[]>([]);
+  const [isAcknowledgingCancelAlerts, setIsAcknowledgingCancelAlerts] = useState(false);
+  const [processedCancelAlertError, setProcessedCancelAlertError] = useState<string | null>(null);
   const processedCancelAlertKeysRef = React.useRef<Set<string>>(new Set());
+  const acknowledgedCancelAlertKeysRef = React.useRef<Set<string>>(new Set());
   const prevFocusScannerRef = React.useRef(focusScanner);
   const isHandingOverRef = React.useRef(false);
   const daXuatKhoListRef = React.useRef(daXuatKhoList);
@@ -3885,24 +3888,28 @@ export default function OrderManager({
       abortCtrl = new AbortController();
       try {
         const response = await fetchProcessedCancelAlerts(abortCtrl.signal);
-        if (cancelled || !response) return;
-        const fresh = response.unnotified || [];
-        const unseen = fresh.filter((item) => {
-          const key = String(item.id || item.orderSn || '').trim();
-          if (!key || processedCancelAlertKeysRef.current.has(key)) return false;
-          processedCancelAlertKeysRef.current.add(key);
-          return true;
-        });
-        if (unseen.length > 0) {
-          setProcessedCancelAlerts((previous) => {
-            const byId = new Map(previous.map((item) => [item.id || item.orderSn, item]));
-            for (const item of unseen) byId.set(item.id || item.orderSn, item);
-            return [...byId.values()].slice(0, 30);
-          });
+        if (cancelled) return;
+        if (!response) {
+          setProcessedCancelAlertError('Chưa tải được cảnh báo đơn huỷ. Hệ thống sẽ tự thử lại.');
+          return;
         }
-        schedule(fresh.length > 0 ? 15_000 : 60_000);
+        const fresh = response.unnotified || [];
+        const visible = fresh.filter((item) => {
+          const key = String(item.id || item.orderSn || '').trim();
+          return key && !acknowledgedCancelAlertKeysRef.current.has(key);
+        });
+        processedCancelAlertKeysRef.current = new Set(
+          visible.map((item) => String(item.id || item.orderSn || '').trim()).filter(Boolean),
+        );
+        setProcessedCancelAlerts(visible);
+        setProcessedCancelAlertError(null);
+      } catch {
+        if (!cancelled) setProcessedCancelAlertError('Chưa tải được cảnh báo đơn huỷ. Hệ thống sẽ tự thử lại.');
       } finally {
         inFlight = false;
+        if (!cancelled) {
+          schedule(30_000);
+        }
       }
     };
     const onVisible = () => {
@@ -3923,14 +3930,31 @@ export default function OrderManager({
   }, []);
 
   const dismissProcessedCancelAlerts = React.useCallback(async () => {
-    const orderSns = processedCancelAlerts.map((item) => item.orderSn).filter(Boolean);
+    if (isAcknowledgingCancelAlerts) return;
+    const itemsToAck = [...processedCancelAlerts];
+    const orderSns = itemsToAck.map((item) => item.orderSn).filter(Boolean);
     if (!orderSns.length) return;
-    const ok = await ackProcessedCancelAlerts(orderSns);
-    if (ok) {
-      setProcessedCancelAlerts([]);
-      processedCancelAlertKeysRef.current.clear();
+    setIsAcknowledgingCancelAlerts(true);
+    setProcessedCancelAlertError(null);
+    try {
+      const ok = await ackProcessedCancelAlerts(orderSns);
+      if (!ok) {
+        setProcessedCancelAlertError('Chưa lưu được xác nhận. Vui lòng thử lại.');
+        return;
+      }
+      for (const item of itemsToAck) {
+        const key = String(item.id || item.orderSn || '').trim();
+        if (key) acknowledgedCancelAlertKeysRef.current.add(key);
+      }
+      setProcessedCancelAlerts((previous) => previous.filter((item) => {
+        const key = String(item.id || item.orderSn || '').trim();
+        return !itemsToAck.some((acked) => String(acked.id || acked.orderSn || '').trim() === key);
+      }));
+      processedCancelAlertKeysRef.current = new Set();
+    } finally {
+      setIsAcknowledgingCancelAlerts(false);
     }
-  }, [processedCancelAlerts]);
+  }, [isAcknowledgingCancelAlerts, processedCancelAlerts]);
 
   const verifySingleOrder = React.useCallback(
     async (rawQuery: string) => {
@@ -9639,29 +9663,27 @@ export default function OrderManager({
               ))}
               {processedCancelAlerts.length > 8 && <span className="text-xs font-semibold">+{processedCancelAlerts.length - 8} đơn</span>}
             </div>
-            <div className="mt-3 flex gap-2">
+            {processedCancelAlertError && (
+              <p className="mt-2 text-xs font-bold text-red-700" role="status">{processedCancelAlertError}</p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  selectOrdersSubTab('cancel_returns', 'cancelled');
-                  void dismissProcessedCancelAlerts();
-                }}
-                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700"
+                onClick={() => selectOrdersSubTab('cancel_returns', 'cancelled')}
+                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-100"
               >
                 Kiểm tra ngay
               </button>
               <button
                 type="button"
                 onClick={() => void dismissProcessedCancelAlerts()}
-                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-100"
+                disabled={isAcknowledgingCancelAlerts}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Đóng
+                {isAcknowledgingCancelAlerts ? 'Đang lưu xác nhận...' : 'Đã giữ lại kiện hàng'}
               </button>
             </div>
           </div>
-          <button type="button" onClick={() => void dismissProcessedCancelAlerts()} className="shrink-0 text-red-500 hover:text-red-700" aria-label="Đóng cảnh báo">
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
       {lastSyncSummary && (

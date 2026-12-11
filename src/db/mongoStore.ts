@@ -5240,7 +5240,7 @@ export async function listPendingProcessedCancelAlertsFromStore(): Promise<
     rawStatus: string;
   }>
 > {
-  if (!isMongoReady()) return [];
+  if (!isMongoReady()) throw new Error('MongoDB chưa sẵn sàng');
   requireMongo();
   try {
     const docs = await OrderModel.find({ processed_cancel_alert_pending: true })
@@ -5272,13 +5272,13 @@ export async function listPendingProcessedCancelAlertsFromStore(): Promise<
     }).filter((item) => item.orderSn);
   } catch (err: any) {
     console.warn('[ProcessedCancelAlert] list failed:', err?.message || err);
-    return [];
+    throw err;
   }
 }
 
 /** ACK cảnh báo hủy sau xử lý theo mã đơn, giữ nguyên lịch sử và trạng thái đơn. */
 export async function ackProcessedCancelAlertsInStore(orderSns: string[]): Promise<number> {
-  if (!isMongoReady()) return 0;
+  if (!isMongoReady()) throw new Error('MongoDB chưa sẵn sàng');
   requireMongo();
   const sns = [...new Set((Array.isArray(orderSns) ? orderSns : [])
     .map((value) => String(value || '').replace(/^pca-/i, '').replace(/^shopee-/i, '').trim())
@@ -5292,7 +5292,7 @@ export async function ackProcessedCancelAlertsInStore(orderSns: string[]): Promi
     return Number(result?.modifiedCount || 0);
   } catch (err: any) {
     console.warn('[ProcessedCancelAlert] ack failed:', err?.message || err);
-    return 0;
+    throw err;
   }
 }
 

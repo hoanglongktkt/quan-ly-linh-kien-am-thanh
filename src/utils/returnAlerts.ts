@@ -68,7 +68,7 @@ export async function fetchProcessedCancelAlerts(signal?: AbortSignal): Promise<
       cache: 'no-store',
     });
     const data = (await res.json().catch(() => ({}))) as ProcessedCancelAlertsResponse;
-    if (!res.ok || data?.success === false) return null;
+    if (!res.ok || data?.success !== true) return null;
     return {
       success: true,
       count: Number(data.count) || (Array.isArray(data.unnotified) ? data.unnotified.length : 0),
@@ -88,7 +88,8 @@ export async function ackProcessedCancelAlerts(orderSns?: string[]): Promise<boo
       headers: authHeaders(),
       body: JSON.stringify({ orderSns: orderSns || [] }),
     });
-    return res.ok;
+    const data = (await res.json().catch(() => ({}))) as { success?: boolean };
+    return res.ok && data?.success === true;
   } catch {
     return false;
   }

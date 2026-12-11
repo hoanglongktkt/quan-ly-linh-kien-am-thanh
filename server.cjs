@@ -90456,7 +90456,7 @@ async function finishOrderStockRestoreInStore(orderSn, restored) {
   return Boolean(result);
 }
 async function listPendingProcessedCancelAlertsFromStore() {
-  if (!isMongoReady()) return [];
+  if (!isMongoReady()) throw new Error("MongoDB ch\u01B0a s\u1EB5n s\xE0ng");
   requireMongo();
   try {
     const docs = await OrderModel.find({ processed_cancel_alert_pending: true }).select({
@@ -90482,11 +90482,11 @@ async function listPendingProcessedCancelAlertsFromStore() {
     }).filter((item) => item.orderSn);
   } catch (err) {
     console.warn("[ProcessedCancelAlert] list failed:", err?.message || err);
-    return [];
+    throw err;
   }
 }
 async function ackProcessedCancelAlertsInStore(orderSns) {
-  if (!isMongoReady()) return 0;
+  if (!isMongoReady()) throw new Error("MongoDB ch\u01B0a s\u1EB5n s\xE0ng");
   requireMongo();
   const sns = [...new Set((Array.isArray(orderSns) ? orderSns : []).map((value) => String(value || "").replace(/^pca-/i, "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
   if (!sns.length) return 0;
@@ -90498,7 +90498,7 @@ async function ackProcessedCancelAlertsInStore(orderSns) {
     return Number(result?.modifiedCount || 0);
   } catch (err) {
     console.warn("[ProcessedCancelAlert] ack failed:", err?.message || err);
-    return 0;
+    throw err;
   }
 }
 async function listPendingReturnAlertsFromStore() {
