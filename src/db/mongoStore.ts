@@ -1248,6 +1248,7 @@ export async function loadInventorySkuScanRows(limit: number): Promise<any[]> {
   const docs = await ProductModel.find({})
     .read("primary")
     .select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 })
+    .sort({ _id: 1 })
     .limit(limit + 1)
     .maxTimeMS(5_000)
     .lean();

@@ -276,6 +276,22 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   assert.equal(planInventoryRowDelete([mixed, second], { id: 'a', parentId: 'mixed', removesParent: false }).status, 200);
 });
 
+test('Kho gốc phân trang hơn 2.000 kết quả, kể cả một SKU kéo dài nhiều trang', async () => {
+  const { findInventorySkuDuplicates, paginateInventorySkuDuplicates } = await import('../utils/inventorySkuDuplicates.js');
+  const records = Array.from({ length: 2002 }, (_, i) => ({ id: `row-${i}`, sku: i < 2000 ? 'SKU-A' : 'SKU-B' }));
+  const groups = findInventorySkuDuplicates(records);
+  const first = paginateInventorySkuDuplicates(groups, 1);
+  assert.equal(first.totalRows, 2002);
+  assert.equal(first.totalGroups, 2);
+  assert.equal(first.totalPages, 21);
+  assert.equal(first.groups[0].totalRows, 2000);
+  assert.equal(first.groups[0].rows.length, 100);
+  assert.equal(paginateInventorySkuDuplicates(groups, 2).groups[0].rows[0].id, 'row-100');
+  const last = paginateInventorySkuDuplicates(groups, 25);
+  assert.equal(last.page, 21);
+  assert.deepEqual(last.groups[0].rows.map(({ id }) => id), ['row-2000', 'row-2001']);
+});
+
 test('Kho gốc không báo xóa thành công nếu nguồn lưu trữ vẫn thấy bản ghi', async () => {
   let storageStatus = 503;
   initProductsController({ mutateInventoryRowInStore: async () => storageStatus });

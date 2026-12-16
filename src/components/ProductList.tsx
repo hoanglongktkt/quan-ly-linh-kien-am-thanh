@@ -110,6 +110,7 @@ type InventoryDeleteTarget = {
 
 type InventorySkuGroup = {
   sku: string;
+  totalRows?: number;
   rows: Array<{ id: string; parentId: string | null; sku: string; title: string;
     parentTitle: string | null; modelName: string; removesParent: boolean; variantCount: number }>;
 };
@@ -221,20 +222,28 @@ export default function ProductList({
   const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
 
-  const loadDuplicateGroups = async (removed?: { id: string; parentId: string | null }) => {
+  const [duplicatePage, setDuplicatePage] = useState({ page: 1, totalPages: 1, totalGroups: 0, totalRows: 0 });
+
+  const loadDuplicateGroups = async (page = 1, removed?: { id: string; parentId: string | null }) => {
     setDuplicateLoading(true);
     setDuplicateError('');
     try {
       const token = localStorage.getItem('admin_token');
       if (!token) throw new Error('Vui lòng đăng nhập lại để lọc SKU trùng.');
-      const res = await fetch(`/api/products/duplicates?t=${Date.now()}`, {
+      const res = await fetch(`/api/products/duplicates?page=${page}&t=${Date.now()}`, {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await parseJsonResponse<{ success?: boolean; groups?: InventorySkuGroup[]; message?: string }>(res);
+      const data = await parseJsonResponse<Partial<typeof duplicatePage> & { success?: boolean; groups?: InventorySkuGroup[]; message?: string }>(res);
       if (!res.ok || data?.success !== true || !Array.isArray(data.groups)) {
         throw new Error(data?.message || 'Không thể tải danh sách SKU trùng.');
       }
+      setDuplicatePage({
+        page: data.page ?? 1,
+        totalPages: data.totalPages ?? 1,
+        totalGroups: data.totalGroups ?? data.groups.length,
+        totalRows: data.totalRows ?? data.groups.reduce((total, group) => total + group.rows.length, 0),
+      });
       setDuplicateGroups(data.groups);
       if (removed && data.groups.some(({ rows }) =>
         rows.some(({ id, parentId }) => id === removed.id && parentId === removed.parentId))) {
@@ -254,7 +263,7 @@ export default function ProductList({
     setDeleting(true);
     try {
       await onDeleteProduct(id, target);
-      if (duplicateGroups !== null) await loadDuplicateGroups({ id, parentId: target.parentId });
+      if (duplicateGroups !== null) await loadDuplicateGroups(duplicatePage.page, { id, parentId: target.parentId });
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Không xác nhận được kết quả xóa.');
     } finally {
@@ -1324,10 +1333,10 @@ export default function ProductList({
           {duplicateGroups !== null ? (
             <section aria-label="SKU trùng trong toàn Kho gốc" className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
               <h3 className="font-bold">SKU trùng trong toàn Kho gốc</h3>
-              <p className="text-sm text-gray-600">{duplicateGroups.length ? `${duplicateGroups.length} nhóm SKU trùng. Chọn đúng bản ghi cần xóa.` : 'Không tìm thấy SKU trùng.'}</p>
-              {duplicateGroups.map(({ sku, rows }) => (
+              <p className="text-sm text-gray-600">{duplicateGroups.length ? `${duplicatePage.totalGroups} nhóm SKU trùng, ${duplicatePage.totalRows} bản ghi. Chọn đúng bản ghi cần xóa.` : 'Không tìm thấy SKU trùng.'}</p>
+              {duplicateGroups.map(({ sku, rows, totalRows = rows.length }) => (
                 <div key={sku} className="rounded-xl border border-gray-200 p-3">
-                  <h4 className="font-bold">SKU: {rows[0].sku} ({rows.length} bản ghi)</h4>
+                  <h4 className="font-bold">SKU: {rows[0].sku} ({rows.length === totalRows ? totalRows : `${rows.length}/${totalRows}`} bản ghi)</h4>
                   <ul className="divide-y divide-gray-100">
                     {rows.map((row, index) => {
                       const impact = row.removesParent ? ' và sản phẩm cha không còn phân loại'
@@ -1351,6 +1360,17 @@ export default function ProductList({
                   </ul>
                 </div>
               ))}
+              {duplicatePage.totalPages > 1 && (
+                <nav aria-label="Trang kết quả SKU trùng" className="flex items-center justify-between gap-3 text-sm">
+                  <button type="button" disabled={duplicateLoading || deleting || duplicatePage.page <= 1}
+                    className="rounded-lg border px-3 py-1 disabled:opacity-50"
+                    onClick={() => void loadDuplicateGroups(duplicatePage.page - 1)}>Trang trước</button>
+                  <span>Trang {duplicatePage.page}/{duplicatePage.totalPages}</span>
+                  <button type="button" disabled={duplicateLoading || deleting || duplicatePage.page >= duplicatePage.totalPages}
+                    className="rounded-lg border px-3 py-1 disabled:opacity-50"
+                    onClick={() => void loadDuplicateGroups(duplicatePage.page + 1)}>Trang sau</button>
+                </nav>
+              )}
             </section>
           ) : <>
           {/* Search and Filters Bar */}

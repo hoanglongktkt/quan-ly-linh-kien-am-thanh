@@ -37,6 +37,7 @@ export function findInventorySkuDuplicates(products) {
     const mirrored = new Set();
     for (const [index, list] of childLists(product).entries()) {
       for (const child of list) {
+        if (Date.now() > deadline) return null;
         const key = JSON.stringify([rowId(child), skuKey(child?.sku)]);
         // Một phân loại lưu ở cả hai mảng chỉ được tính một lần.
         if (index > 0 && mirrored.has(key)) continue;
@@ -45,15 +46,30 @@ export function findInventorySkuDuplicates(products) {
       }
     }
   }
-  let count = 0;
   const groups = [];
   for (const [sku, rows] of bySku) {
-    if (rows.length < 2) continue;
-    count += rows.length;
-    if (count > 2_000) return null;
-    groups.push({ sku, rows });
+    if (rows.length >= 2) groups.push({ sku, rows });
   }
   return groups;
+}
+
+export function paginateInventorySkuDuplicates(groups, requestedPage, pageSize = 100) {
+  const totalRows = groups.reduce((total, group) => total + group.rows.length, 0);
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const start = (page - 1) * pageSize;
+  const end = start + pageSize;
+  let offset = 0;
+  const pageGroups = [];
+  // Giới hạn theo số bản ghi, kể cả khi một SKU chiếm nhiều trang.
+  for (const { sku, rows } of groups) {
+    if (offset >= end) break;
+    if (offset + rows.length > start) {
+      pageGroups.push({ sku, totalRows: rows.length, rows: rows.slice(Math.max(0, start - offset), end - offset) });
+    }
+    offset += rows.length;
+  }
+  return { groups: pageGroups, totalGroups: groups.length, totalRows, page, totalPages };
 }
 
 export function planInventoryRowDelete(products, target) {

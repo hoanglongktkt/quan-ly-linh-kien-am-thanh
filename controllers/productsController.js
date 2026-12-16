@@ -10,7 +10,7 @@ import {
   resolveProductWithShopeeMapping,
 } from "../services/stockSyncQueue.js";
 
-import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, planInventoryRowDelete } from "../utils/inventorySkuDuplicates.js";
+import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, paginateInventorySkuDuplicates, planInventoryRowDelete } from "../utils/inventorySkuDuplicates.js";
 
 const PRODUCTS_PAGE_SIZE_DEFAULT = 50;
 const PRODUCTS_PAGE_SIZE_MAX = 50;
@@ -1540,19 +1540,23 @@ export async function bulkSaveProducts(req, res) {
   return res.json({ updated: updatedCount, products: next });
 }
 
-export async function listInventorySkuDuplicates(_req, res) {
+export async function listInventorySkuDuplicates(req, res) {
   res.set("Cache-Control", "no-store");
+  const requestedPage = Number(req.query?.page ?? 1);
+  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1) {
+    return res.status(400).json({ message: "Số trang SKU trùng không hợp lệ." });
+  }
   try {
     const rows = await deps.withLocalDbTimeout(deps.loadInventorySkuScanRows(DUPLICATE_SCAN_LIMIT), 6_000, "inventory_sku_duplicates");
     const groups = findInventorySkuDuplicates(rows);
-    if (groups) return res.json({ success: true, groups });
+    if (groups) return res.json({ success: true, ...paginateInventorySkuDuplicates(groups, requestedPage) });
   } catch (err) {
     if (err?.code !== "INVENTORY_SCAN_LIMIT") {
       console.error("[Products] Duplicate scan failed", { code: err?.code });
       return res.status(503).json({ message: "Không thể quét đủ SKU trong Kho gốc. Vui lòng thử lại." });
     }
   }
-  return res.status(422).json({ message: "Kết quả vượt giới hạn quét an toàn. Không hiển thị danh sách chưa đầy đủ." });
+  return res.status(422).json({ message: "Chưa thể quét hết Kho gốc trong giới hạn an toàn. Đây là giới hạn quét dữ liệu, không phải giới hạn số kết quả SKU trùng." });
 }
 
 /** DELETE /api/products/:id */
