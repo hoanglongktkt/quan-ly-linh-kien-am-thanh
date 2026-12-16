@@ -1,0 +1,92 @@
+const skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+const rowId = (row) => String(row?.id ?? "").trim();
+
+function childLists(row) {
+  return [row.children, row.children_models].filter(Array.isArray);
+}
+
+export const DUPLICATE_SCAN_LIMIT = 30_000;
+
+export function findInventorySkuDuplicates(products) {
+  const bySku = new Map();
+  let scanned = 0;
+  const deadline = Date.now() + 2_000;
+  const add = (row, parent = null) => {
+    if (++scanned > 150_000 || Date.now() > deadline) return false;
+    const sku = skuKey(row?.sku);
+    const id = rowId(row);
+    if (!sku || !id) return true;
+    const bucket = bySku.get(sku) ?? [];
+    bucket.push({
+      id,
+      parentId: parent ? rowId(parent) : null,
+      sku: String(row.sku),
+      title: String(row.title || row.name || parent?.title || ""),
+      parentTitle: parent ? String(parent.title || parent.name || "") : null,
+      modelName: String(row.modelName || ""),
+      removesParent: parent ? childLists(parent).every((list) => !list.length || (list.length === 1 && rowId(list[0]) === id)) : false,
+      variantCount: parent ? 0 : Math.max(0, ...childLists(row).map((list) => list.length)),
+    });
+    bySku.set(sku, bucket);
+    return true;
+  };
+
+  if (products.length > DUPLICATE_SCAN_LIMIT) return null;
+  for (const product of products) {
+    if (!add(product)) return null;
+    const mirrored = new Set();
+    for (const [index, list] of childLists(product).entries()) {
+      for (const child of list) {
+        const key = JSON.stringify([rowId(child), skuKey(child?.sku)]);
+        // Một phân loại lưu ở cả hai mảng chỉ được tính một lần.
+        if (index > 0 && mirrored.has(key)) continue;
+        if (!add(child, product)) return null;
+        if (index === 0) mirrored.add(key);
+      }
+    }
+  }
+  let count = 0;
+  const groups = [];
+  for (const [sku, rows] of bySku) {
+    if (rows.length < 2) continue;
+    count += rows.length;
+    if (count > 2_000) return null;
+    groups.push({ sku, rows });
+  }
+  return groups;
+}
+
+export function planInventoryRowDelete(products, target) {
+  let match;
+  for (const product of products) {
+    const lists = childLists(product);
+    const hits = lists.map((list) => list.filter((child) => rowId(child) === target.id));
+    const root = rowId(product) === target.id;
+    const child = hits.find((list) => list.length)?.[0];
+    if (!root && !child) continue;
+    if (match || (root && child) || hits.some((list) => list.length > 1)) return { status: 409 };
+    if (child && hits.some((list) => list.some((copy) => skuKey(copy.sku) !== skuKey(child.sku)))) {
+      return { status: 409 };
+    }
+    match = { product, row: root ? product : child, root };
+  }
+  if (!match) return { status: 404 };
+  const { product, row, root } = match;
+  if (target.parentId !== undefined && target.parentId !== (root ? null : rowId(product))) return { status: 409 };
+  if (target.expectedSku !== undefined && String(row.sku ?? "") !== target.expectedSku) return { status: 409 };
+  let next = null;
+  if (!root) {
+    next = { ...product };
+    for (const field of ["children", "children_models"]) {
+      if (Array.isArray(next[field])) next[field] = next[field].filter((child) => rowId(child) !== target.id);
+    }
+    const remaining = childLists(next).find((list) => list.length);
+    if (!remaining) next = null;
+    else next.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
+  }
+  if (target.removesParent !== undefined && target.removesParent !== (!root && next === null)) return { status: 409 };
+  if (target.variantCount !== undefined && root && target.variantCount !== Math.max(0, ...childLists(product).map((list) => list.length))) {
+    return { status: 409 };
+  }
+  return { status: 200, before: product, next };
+}

@@ -10,6 +10,8 @@ import {
   resolveProductWithShopeeMapping,
 } from "../services/stockSyncQueue.js";
 
+import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, planInventoryRowDelete } from "../utils/inventorySkuDuplicates.js";
+
 const PRODUCTS_PAGE_SIZE_DEFAULT = 50;
 const PRODUCTS_PAGE_SIZE_MAX = 50;
 
@@ -25,7 +27,8 @@ let deps = {
   flattenProductsForStockSync: (products) => products,
   upsertProductsToStoreAsync: async () => {},
   updateProductSkuFieldOnly: async () => ({ found: false, sku: "", target: null }),
-  deleteProductsByIdsFromStore: async () => {},
+  loadInventorySkuScanRows: async () => { throw new Error("inventory_scan_unavailable"); },
+  mutateInventoryRowInStore: async () => { throw new Error("inventory_delete_unavailable"); },
   loadProductsPageFromStore: async () => ({
     products: [],
     page: 1,
@@ -1537,57 +1540,41 @@ export async function bulkSaveProducts(req, res) {
   return res.json({ updated: updatedCount, products: next });
 }
 
+export async function listInventorySkuDuplicates(_req, res) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const rows = await deps.withLocalDbTimeout(deps.loadInventorySkuScanRows(DUPLICATE_SCAN_LIMIT), 6_000, "inventory_sku_duplicates");
+    const groups = findInventorySkuDuplicates(rows);
+    if (groups) return res.json({ success: true, groups });
+  } catch (err) {
+    if (err?.code !== "INVENTORY_SCAN_LIMIT") {
+      console.error("[Products] Duplicate scan failed", { code: err?.code });
+      return res.status(503).json({ message: "Không thể quét đủ SKU trong Kho gốc. Vui lòng thử lại." });
+    }
+  }
+  return res.status(422).json({ message: "Kết quả vượt giới hạn quét an toàn. Không hiển thị danh sách chưa đầy đủ." });
+}
+
 /** DELETE /api/products/:id */
 export async function deleteProduct(req, res) {
+  const id = String(req.params.id ?? "").trim();
+  const { parentId, expectedSku, removesParent, variantCount } = req.body ?? {};
+  if (!id || id.length > 256 ||
+      (parentId !== undefined && parentId !== null && (typeof parentId !== "string" || !parentId.trim() || parentId.length > 256)) ||
+      (expectedSku !== undefined && typeof expectedSku !== "string") ||
+      (removesParent !== undefined && typeof removesParent !== "boolean") ||
+      (variantCount !== undefined && (!Number.isSafeInteger(variantCount) || variantCount < 0))) {
+    return res.status(400).json({ message: "Định danh bản ghi không hợp lệ." });
+  }
   try {
-    const id = String(req.params.id);
-    const products = await deps.loadProducts();
-    let found = false;
-    const next = [];
-
-    for (const p of products) {
-      if (p.id === id) {
-        found = true;
-        continue; // xóa parent / dòng flat
-      }
-      const children = deps.getProductChildrenList(p);
-      if (children.length > 0) {
-        const filteredChildren = children.filter((c) => c.id !== id);
-        if (filteredChildren.length !== children.length) {
-          found = true;
-          if (filteredChildren.length === 0) continue; // không còn child → bỏ parent rỗng
-          const totalStock = filteredChildren.reduce(
-            (s, c) => s + (Number(c.stock) || 0),
-            0,
-          );
-          next.push({ ...p, children: filteredChildren, stock: totalStock });
-          continue;
-        }
-      }
-      next.push(p);
-    }
-
-    if (!found) {
-      return res.status(404).json({ error: "product_not_found" });
-    }
-    const nextIds = new Set(next.map((product) => String(product.id)));
-    await deps.deleteProductsByIdsFromStore(
-      products
-        .filter((product) => !nextIds.has(String(product.id)))
-        .map((product) => String(product.id)),
-    );
-    await deps.upsertProductsToStoreAsync(
-      next.filter(
-        (product) => products.find((before) => before.id === product.id) !== product,
-      ),
-    );
+    const status = await deps.mutateInventoryRowInStore(id, (rows) =>
+      planInventoryRowDelete(rows, { id, parentId, expectedSku, removesParent, variantCount }));
+    if (status === 404) return res.status(404).json({ error: "product_not_found", message: "Không tìm thấy bản ghi trong Kho gốc." });
+    if (status !== 200) return res.status(409).json({ message: "Bản ghi đã thay đổi hoặc trùng định danh nội bộ. Không xóa bản ghi nào." });
     return res.json({ deleted: id, success: true });
   } catch (err) {
-    console.error("[Products] DELETE failed:", err);
-    return res.status(500).json({
-      error: "delete_failed",
-      message: err instanceof Error ? err.message : "Xóa sản phẩm thất bại",
-    });
+    console.error("[Products] DELETE failed", { code: err?.code });
+    return res.status(500).json({ error: "delete_failed", message: "Không xác nhận được kết quả xóa. Vui lòng tải lại Kho gốc." });
   }
 }
 
