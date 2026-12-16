@@ -73,7 +73,7 @@ export function planInventoryRowDelete(products, target) {
   if (!match) return { status: 404 };
   const { product, row, root } = match;
   if (target.parentId !== undefined && target.parentId !== (root ? null : rowId(product))) return { status: 409 };
-  if (target.expectedSku !== undefined && String(row.sku ?? "") !== target.expectedSku) return { status: 409 };
+  if (target.expectedSku !== undefined && skuKey(row.sku) !== skuKey(target.expectedSku)) return { status: 409 };
   let next = null;
   if (!root) {
     next = { ...product };
