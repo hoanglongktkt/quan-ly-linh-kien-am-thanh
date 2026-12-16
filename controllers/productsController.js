@@ -1570,6 +1570,7 @@ export async function deleteProduct(req, res) {
     const status = await deps.mutateInventoryRowInStore(id, (rows) =>
       planInventoryRowDelete(rows, { id, parentId, expectedSku, removesParent, variantCount }));
     if (status === 404) return res.status(404).json({ error: "product_not_found", message: "Không tìm thấy bản ghi trong Kho gốc." });
+    if (status === 503) return res.status(503).json({ message: "Bản ghi vẫn xuất hiện khi đọc lại Kho gốc. Vui lòng tải lại để kiểm tra trước khi xóa lần nữa." });
     if (status !== 200) return res.status(409).json({ message: "Bản ghi đã thay đổi hoặc trùng định danh nội bộ. Không xóa bản ghi nào." });
     return res.json({ deleted: id, success: true });
   } catch (err) {
