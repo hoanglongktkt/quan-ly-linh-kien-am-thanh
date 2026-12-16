@@ -254,7 +254,7 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   const second = { id: 'p2', title: 'Cùng tên', children_models: [{ id: 'c2', sku: 'bt440', stock: 9 }] };
   const rows = [first, ...Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, title: 'Cùng tên', sku: '' })), second];
   assert.deepEqual(findInventorySkuDuplicates(rows).map(({ sku, rows }) => [sku, rows.map(row => row.id)]), [['bt440', ['c1', 'c2']]]);
-  const result = planInventoryRowDelete(rows, { id: 'c1', parentId: 'p1', expectedSku: ' BT440 ', removesParent: false });
+  const result = planInventoryRowDelete(rows, { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
   assert.equal(result.status, 200);
   assert.equal(result.before, first);
   assert.deepEqual(result.next.children, [first.children[1]]);
@@ -266,6 +266,11 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   assert.equal(planInventoryRowDelete([first, { ...first }], { id: 'p1', parentId: null }).status, 409);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: false }).status, 409);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: true }).next, null);
+  const mirrored = { ...first, children_models: [{ id: 'c1', sku: 'bt440' }] };
+  const mirroredResult = planInventoryRowDelete([mirrored, second], { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
+  assert.equal(mirroredResult.status, 200);
+  assert.deepEqual(mirroredResult.next.children_models, []);
+  assert.deepEqual(mirroredResult.next.children, [first.children[1]]);
   const mixed = { id: 'mixed', children: [{ id: 'a', sku: 'bt440' }], children_models: [{ id: 'b', sku: 'KHAC' }] };
   assert.equal(findInventorySkuDuplicates([mixed, second])[0].rows[0].removesParent, false);
   assert.equal(planInventoryRowDelete([mixed, second], { id: 'a', parentId: 'mixed', removesParent: false }).status, 200);

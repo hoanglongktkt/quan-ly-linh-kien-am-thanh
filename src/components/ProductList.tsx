@@ -1895,7 +1895,8 @@ export default function ProductList({
                               <button
                                 onClick={() => {
                                   const nested = !!(prod.children?.length || prod.children_models?.length);
-                                  const removesParent = nested && Math.max(prod.children?.length ?? 0, prod.children_models?.length ?? 0) <= 1;
+                                  const removesParent = nested && [prod.children, prod.children_models].every((list) =>
+                                    !list?.length || (list.length === 1 && String(list[0].id).trim() === String(child.id).trim()));
                                   void deleteInventoryRow(child.id, {
                                     parentId: nested ? prod.id : null, expectedSku: String(child.sku ?? ''), removesParent,
                                   }, `phân loại "${child.modelName || child.sku}"${removesParent ? ' và sản phẩm cha không còn phân loại' : ''}`);
