@@ -159,7 +159,8 @@ export function mutateInventoryRowOnDisk(plan: (rows: any[]) => { status: number
     const next = rows.slice();
     next.splice(index, 1, ...(result.next ? [result.next] : []));
     writeProductsToDiskSync(next);
-    return 200;
+    productsCache = null;
+    return plan(readProductsFromDisk()).status === 404 ? 200 : 503;
   }));
   writeChain = run.then(() => undefined, () => undefined);
   return run;

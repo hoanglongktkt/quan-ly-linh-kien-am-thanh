@@ -1246,6 +1246,7 @@ export async function loadInventorySkuScanRows(limit: number): Promise<any[]> {
   if (isProductsDiskMode()) return readProductsFromDisk();
   requireMongo();
   const docs = await ProductModel.find({})
+    .read("primary")
     .select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 })
     .limit(limit + 1)
     .maxTimeMS(5_000)
@@ -1261,9 +1262,10 @@ export async function mutateInventoryRowInStore(
 ): Promise<number> {
   if (isProductsDiskMode()) return mutateInventoryRowOnDisk(plan);
   requireMongo();
-  const docs = await ProductModel.find({ $or: [
+  const matches = { $or: [
     { _id: id }, { "data.id": id }, { "data.children.id": id }, { "data.children_models.id": id },
-  ] }).limit(2).maxTimeMS(5_000).lean();
+  ] };
+  const docs = await ProductModel.find(matches).read("primary").limit(2).maxTimeMS(5_000).lean();
   if (docs.length > 1) return 409;
   const result = plan(docsToProducts(docs));
   if (result.status !== 200) return result.status;
@@ -1272,11 +1274,15 @@ export async function mutateInventoryRowInStore(
   const filter = { _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } };
   if (!result.next) {
     const deleted = await ProductModel.deleteOne(filter).maxTimeMS(5_000);
-    return deleted.deletedCount === 1 ? 200 : 409;
+    if (deleted.deletedCount !== 1) return 409;
+  } else {
+    const stamped = stampInventorySortFields(result.next);
+    const updated = await ProductModel.updateOne(filter, { $set: { data: stamped } }).maxTimeMS(5_000);
+    if (updated.modifiedCount !== 1) return 409;
   }
-  const stamped = stampInventorySortFields(result.next);
-  const updated = await ProductModel.updateOne(filter, { $set: { data: stamped } }).maxTimeMS(5_000);
-  return updated.modifiedCount === 1 ? 200 : 409;
+  // Đọc lại từ nguồn chính; không báo đã xóa nếu định danh vẫn còn.
+  const remaining = await ProductModel.exists(matches).read("primary").maxTimeMS(5_000);
+  return remaining ? 503 : 200;
 }
 
 /** Index SKU lean — không dump description/ảnh/HTML cả catalog. */

@@ -221,18 +221,25 @@ export default function ProductList({
   const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
 
-  const loadDuplicateGroups = async () => {
+  const loadDuplicateGroups = async (removed?: { id: string; parentId: string | null }) => {
     setDuplicateLoading(true);
     setDuplicateError('');
     try {
       const token = localStorage.getItem('admin_token');
       if (!token) throw new Error('Vui lòng đăng nhập lại để lọc SKU trùng.');
-      const res = await fetch('/api/products/duplicates', { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch(`/api/products/duplicates?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const data = await parseJsonResponse<{ success?: boolean; groups?: InventorySkuGroup[]; message?: string }>(res);
       if (!res.ok || data?.success !== true || !Array.isArray(data.groups)) {
         throw new Error(data?.message || 'Không thể tải danh sách SKU trùng.');
       }
       setDuplicateGroups(data.groups);
+      if (removed && data.groups.some(({ rows }) =>
+        rows.some(({ id, parentId }) => id === removed.id && parentId === removed.parentId))) {
+        setDuplicateError('Bản ghi vừa xóa vẫn có trong Kho gốc. Hãy tải lại trước khi thử xóa lần nữa.');
+      }
     } catch (err) {
       setDuplicateGroups(null);
       setDuplicateError(err instanceof Error ? err.message : 'Không thể tải danh sách SKU trùng.');
@@ -247,7 +254,7 @@ export default function ProductList({
     setDeleting(true);
     try {
       await onDeleteProduct(id, target);
-      if (duplicateGroups !== null) await loadDuplicateGroups();
+      if (duplicateGroups !== null) await loadDuplicateGroups({ id, parentId: target.parentId });
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Không xác nhận được kết quả xóa.');
     } finally {

@@ -27,7 +27,7 @@ import * as oldScheduler from "../cron/index.js";
 import * as scheduler from "../modules/shopee-sync/scheduler.js";
 import { findOrderRecord, resolveOrdersFromRequest } from "../modules/orders/lookupService.js";
 import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCancelAlert.ts";
-import { createProduct, initProductsController } from "../controllers/productsController.js";
+import { createProduct, deleteProduct, initProductsController } from "../controllers/productsController.js";
 
 import { buildCancelReturnCarrierFilter } from "../src/utils/shippingCarrier.ts";
 
@@ -269,6 +269,26 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   const mixed = { id: 'mixed', children: [{ id: 'a', sku: 'bt440' }], children_models: [{ id: 'b', sku: 'KHAC' }] };
   assert.equal(findInventorySkuDuplicates([mixed, second])[0].rows[0].removesParent, false);
   assert.equal(planInventoryRowDelete([mixed, second], { id: 'a', parentId: 'mixed', removesParent: false }).status, 200);
+});
+
+test('Kho gốc không báo xóa thành công nếu nguồn lưu trữ vẫn thấy bản ghi', async () => {
+  let storageStatus = 503;
+  initProductsController({ mutateInventoryRowInStore: async () => storageStatus });
+  const invoke = async () => {
+    const result = { status: 200 };
+    await deleteProduct({ params: { id: 'row-1' }, body: { parentId: null } }, {
+      status(code) { result.status = code; return this; },
+      json(body) { result.body = body; return body; },
+    });
+    return result;
+  };
+  const unconfirmed = await invoke();
+  assert.equal(unconfirmed.status, 503);
+  assert.match(unconfirmed.body.message, /vẫn xuất hiện/);
+  assert.notEqual(unconfirmed.body.success, true);
+
+  storageStatus = 200;
+  assert.deepEqual(await invoke(), { status: 200, body: { success: true, deleted: 'row-1' } });
 });
 
 test('controller accepts a fresh-at-arrival queued push after 20 minutes, but rejects an old direct push', async () => {
