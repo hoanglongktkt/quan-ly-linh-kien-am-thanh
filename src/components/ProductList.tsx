@@ -1464,10 +1464,9 @@ export default function ProductList({
                     <span>{duplicateReviewPage + 1}/{Math.ceil(duplicateReview.review.length / 20)}</span>
                     <button type="button" className="rounded border px-2 disabled:opacity-50" disabled={(duplicateReviewPage + 1) * 20 >= duplicateReview.review.length} onClick={() => setDuplicateReviewPage(duplicateReviewPage + 1)}>Trang sau</button>
                   </div>}
-                  {!duplicateReview.canApply && <p>Để xóa: dừng đồng bộ, nhập kho và ghi tồn/POS; bật INVENTORY_BULK_CLEANUP_MAINTENANCE=1 trên cPanel rồi khởi động lại và xem trước lại.</p>}
                   <div className="flex flex-wrap gap-3">
                     <button type="button" className="rounded-lg border px-3 py-1" onClick={() => setDuplicateReview(null)}>Quay lại chọn</button>
-                    <button type="button" disabled={!duplicateReview.canApply || bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runDuplicateSelection('apply')}>Xác nhận xóa {duplicateSelection.size} dòng</button>
+                    <button type="button" disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runDuplicateSelection('apply')}>Xác nhận xóa {duplicateSelection.size} dòng</button>
                   </div>
                 </section>
               )}

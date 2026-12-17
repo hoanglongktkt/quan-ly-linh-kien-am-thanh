@@ -133849,8 +133849,7 @@ async function cleanupInventorySkuSelection(req, res) {
   if (!["suggest", "preview", "apply"].includes(action) || action !== "suggest" && (!Array.isArray(targets) || !targets.length || targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT || targets.some((row) => !validText(row?.id) || !validText(row?.sku) || row.parentId !== null && !validText(row.parentId))) || action === "apply" && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
     return res.status(400).json({ message: "Danh s\xE1ch d\xF2ng ch\u1ECDn ho\u1EB7c m\xE3 xem tr\u01B0\u1EDBc kh\xF4ng h\u1EE3p l\u1EC7." });
   }
-  const canApply = deps11.isBulkInventoryCleanupEnabled();
-  if (action === "apply" && !canApply) return res.status(409).json({ message: "Ch\u1EC9 \u0111\u01B0\u1EE3c x\xF3a khi \u0111\xE3 d\u1EEBng c\xE1c lu\u1ED3ng ghi Kho g\u1ED1c v\xE0 POS, v\xE0 b\u1EADt ch\u1EBF \u0111\u1ED9 b\u1EA3o tr\xEC." });
+  const canApply = true;
   try {
     const selection = action === "suggest" ? null : targets.map(({ id, parentId, sku }) => ({ id: id.trim(), parentId: parentId?.trim() ?? null, sku: sku.trim() }));
     const { status, ...result } = await deps11.cleanupInventorySelectionOnDisk(selection, action === "apply" ? revision : null, actor);

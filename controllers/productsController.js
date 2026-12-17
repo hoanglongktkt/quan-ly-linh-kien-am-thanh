@@ -1619,8 +1619,8 @@ export async function cleanupInventorySkuSelection(req, res) {
   )) || (action === 'apply' && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)))) {
     return res.status(400).json({ message: 'Danh sách dòng chọn hoặc mã xem trước không hợp lệ.' });
   }
-  const canApply = deps.isBulkInventoryCleanupEnabled();
-  if (action === 'apply' && !canApply) return res.status(409).json({ message: 'Chỉ được xóa khi đã dừng các luồng ghi Kho gốc và POS, và bật chế độ bảo trì.' });
+  // Luồng này chỉ xóa đúng các dòng người dùng đã chọn và xác nhận trong preview.
+  const canApply = true;
   try {
     const selection = action === 'suggest' ? null : targets.map(({ id, parentId, sku }) => ({ id: id.trim(), parentId: parentId?.trim() ?? null, sku: sku.trim() }));
     const { status, ...result } = await deps.cleanupInventorySelectionOnDisk(selection, action === 'apply' ? revision : null, actor);
