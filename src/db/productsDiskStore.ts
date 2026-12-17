@@ -211,7 +211,7 @@ export async function cleanupBulkInventoryOnDisk(
         if (id != null) protectedIds.add(String(id).trim());
       }
     }
-    const plan = planBulkInventorySkuCleanup(rows, protectedIds);
+    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds);
     if (!plan) return null;
     const hash = createHash("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
     return { rows, plan, hash };

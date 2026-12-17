@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 const skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 const rowId = (row) => String(row?.id ?? "").trim();
@@ -93,17 +94,48 @@ export function planInventorySkuDuplicateCleanup(products, requestedSku) {
   return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
 
-export function planBulkInventorySkuCleanup(products, protectedIds) {
+export function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds) {
   const groups = findInventorySkuDuplicates(products);
   if (!groups) return null;
   const counts = new Map();
   const roots = new Map();
+  const rootCounts = new Map();
+  const childrenById = new Map();
   const count = (row) => counts.set(rowId(row), (counts.get(rowId(row)) ?? 0) + 1);
   for (const product of products) {
+    const id = rowId(product);
     count(product);
-    roots.set(rowId(product), product);
-    for (const list of childLists(product)) for (const child of list) count(child);
+    roots.set(id, product);
+    rootCounts.set(id, (rootCounts.get(id) ?? 0) + 1);
+    for (const [listIndex, list] of childLists(product).entries()) {
+      for (const child of list) {
+        count(child);
+        const childId = rowId(child);
+        const hits = childrenById.get(childId) ?? [];
+        hits.push({ child, parent: product, listIndex });
+        childrenById.set(childId, hits);
+      }
+    }
   }
+  const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) =>
+    !['sku', 'createdAt', 'updatedAt', 'lastSynced'].includes(key) &&
+    !(['children', 'children_models'].includes(key) && Array.isArray(value) && value.length === 0)));
+  const isRedundantShopeeRoot = ({ id, sku, parentId, variantCount }) => {
+    const model = /^shopee-item-(\d+)-model-(\d+)$/.exec(id);
+    if (!model || parentId !== null || variantCount || rootCounts.get(id) !== 1 || protectedPosIds.has(id)) return false;
+    const hits = childrenById.get(id) ?? [];
+    const parent = hits[0]?.parent;
+    const expectedParent = `shopee-item-${model[1]}`;
+    if (rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 ||
+        hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length) return false;
+    const root = roots.get(id);
+    if (typeof root.stock !== 'number' || !Number.isFinite(root.stock) || root.stock < 0 ||
+        Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return false;
+    const fields = comparableModel(root);
+    // Cùng ID nên mapping theo ID không mất đích; vẫn chặn POS và khác biệt nghiệp vụ.
+    return hits.every(({ child, parent: owner }) => owner === parent && skuKey(child.sku) === skuKey(sku) &&
+      isDeepStrictEqual(comparableModel(child), fields));
+  };
   const targets = [];
   let remainingGroups = 0;
   // Chỉ coi các bản giống nhau về nghiệp vụ là bản dư; giữ nguyên mọi trường khác.
@@ -121,6 +153,9 @@ export function planBulkInventorySkuCleanup(products, protectedIds) {
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
+    for (const row of rows) {
+      if (isRedundantShopeeRoot(row)) targets.push(row.id);
+    }
     if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       // So sánh riêng tồn để có thể giữ bản có tồn và bỏ bản tương đương tồn 0.
       const key = signature({ ...rootKeeper, stock: 0 });

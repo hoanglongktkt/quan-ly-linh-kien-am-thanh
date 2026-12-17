@@ -307,6 +307,24 @@ test('Dọn toàn Kho gốc xử lý 1.000 nhóm và giữ bản ghi được b�
   for (const id of ['extra-0', 'extra-2', 'extra-3', 'keep-1']) assert.ok(!result.targets.includes(id));
 });
 
+test('Dọn toàn kho giữ biến thể Shopee và chỉ xóa dòng đứng riêng tương đương', async () => {
+  const { planBulkInventorySkuCleanup } = await import('../utils/inventorySkuDuplicates.js');
+  const id = 'shopee-item-3614105760-model-176084072095';
+  const variant = { id, sku: 'SKU A', title: 'Dây điện - Đỏ', stock: 4, sellingPrice: 3000, importPrice: 1000 };
+  const root = { ...variant, sku: ' sku  a ', lastSynced: '2026-12-16' };
+  const parent = { id: 'shopee-item-3614105760', children: [variant], children_models: [{ ...variant }] };
+  const preview = (rows, pos = new Set()) => planBulkInventorySkuCleanup(rows, new Set([id]), pos);
+  assert.deepEqual(preview([root, parent]), { targets: [id], totalGroups: 1, remainingGroups: 0 });
+  assert.deepEqual(preview([parent, root]).targets, [id]);
+  assert.deepEqual(preview([root, parent], new Set([id])).targets, []);
+  assert.deepEqual(preview([root, root, parent]).targets, []);
+  assert.deepEqual(preview([root, { ...parent, id: 'other' }]).targets, []);
+  assert.deepEqual(preview([root, { ...parent, children_models: [{ ...variant, sku: 'OTHER' }] }]).targets, []);
+  assert.deepEqual(preview([root, { ...parent, children_models: [{ ...variant, stock: 1 }] }]).targets, []);
+  assert.deepEqual(preview([{ ...root, sellingPrice: 2000 }, parent]).targets, []);
+  assert.deepEqual(preview([{ ...root, stock: undefined }, parent]).targets, []);
+});
+
 test('Kho gốc phân trang hơn 2.000 kết quả, kể cả một SKU kéo dài nhiều trang', async () => {
   const { findInventorySkuDuplicates, paginateInventorySkuDuplicates } = await import('../utils/inventorySkuDuplicates.js');
   const records = Array.from({ length: 2002 }, (_, i) => ({ id: `row-${i}`, sku: i < 2000 ? 'SKU-A' : 'SKU-B' }));

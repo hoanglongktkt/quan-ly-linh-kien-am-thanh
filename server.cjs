@@ -59270,18 +59270,18 @@ async function consumeBody(data) {
     throw new FetchError(`Premature close of server response while trying to fetch ${data.url}`);
   }
 }
-var import_node_stream, import_node_util, import_node_buffer, pipeline, INTERNALS, Body, clone, getNonSpecFormDataBoundary, extractContentType, getTotalBytes, writeToStream;
+var import_node_stream, import_node_util2, import_node_buffer, pipeline, INTERNALS, Body, clone, getNonSpecFormDataBoundary, extractContentType, getTotalBytes, writeToStream;
 var init_body = __esm({
   "node_modules/node-fetch/src/body.js"() {
     import_node_stream = __toESM(require("node:stream"), 1);
-    import_node_util = require("node:util");
+    import_node_util2 = require("node:util");
     import_node_buffer = require("node:buffer");
     init_fetch_blob();
     init_esm_min();
     init_fetch_error();
     init_base();
     init_is();
-    pipeline = (0, import_node_util.promisify)(import_node_stream.default.pipeline);
+    pipeline = (0, import_node_util2.promisify)(import_node_stream.default.pipeline);
     INTERNALS = Symbol("Body internals");
     Body = class {
       constructor(body, {
@@ -59294,7 +59294,7 @@ var init_body = __esm({
           body = import_node_buffer.Buffer.from(body.toString());
         } else if (isBlob(body)) {
         } else if (import_node_buffer.Buffer.isBuffer(body)) {
-        } else if (import_node_util.types.isAnyArrayBuffer(body)) {
+        } else if (import_node_util2.types.isAnyArrayBuffer(body)) {
           body = import_node_buffer.Buffer.from(body);
         } else if (ArrayBuffer.isView(body)) {
           body = import_node_buffer.Buffer.from(body.buffer, body.byteOffset, body.byteLength);
@@ -59393,7 +59393,7 @@ var init_body = __esm({
         return consumeBody(this);
       }
     };
-    Body.prototype.buffer = (0, import_node_util.deprecate)(Body.prototype.buffer, "Please use 'response.arrayBuffer()' instead of 'response.buffer()'", "node-fetch#buffer");
+    Body.prototype.buffer = (0, import_node_util2.deprecate)(Body.prototype.buffer, "Please use 'response.arrayBuffer()' instead of 'response.buffer()'", "node-fetch#buffer");
     Object.defineProperties(Body.prototype, {
       body: { enumerable: true },
       bodyUsed: { enumerable: true },
@@ -59401,7 +59401,7 @@ var init_body = __esm({
       blob: { enumerable: true },
       json: { enumerable: true },
       text: { enumerable: true },
-      data: { get: (0, import_node_util.deprecate)(
+      data: { get: (0, import_node_util2.deprecate)(
         () => {
         },
         "data doesn't exist, use json(), text(), arrayBuffer(), or body instead",
@@ -59425,7 +59425,7 @@ var init_body = __esm({
       }
       return body;
     };
-    getNonSpecFormDataBoundary = (0, import_node_util.deprecate)(
+    getNonSpecFormDataBoundary = (0, import_node_util2.deprecate)(
       (body) => body.getBoundary(),
       "form-data doesn't follow the spec and requires special treatment. Use alternative package",
       "https://github.com/node-fetch/node-fetch/issues/1167"
@@ -59443,7 +59443,7 @@ var init_body = __esm({
       if (isBlob(body)) {
         return body.type || null;
       }
-      if (import_node_buffer.Buffer.isBuffer(body) || import_node_util.types.isAnyArrayBuffer(body) || ArrayBuffer.isView(body)) {
+      if (import_node_buffer.Buffer.isBuffer(body) || import_node_util2.types.isAnyArrayBuffer(body) || ArrayBuffer.isView(body)) {
         return null;
       }
       if (body instanceof FormData2) {
@@ -59502,10 +59502,10 @@ function fromRawHeaders(headers = []) {
     })
   );
 }
-var import_node_util2, import_node_http, validateHeaderName, validateHeaderValue, Headers2;
+var import_node_util3, import_node_http, validateHeaderName, validateHeaderValue, Headers2;
 var init_headers = __esm({
   "node_modules/node-fetch/src/headers.js"() {
-    import_node_util2 = require("node:util");
+    import_node_util3 = require("node:util");
     import_node_http = __toESM(require("node:http"), 1);
     validateHeaderName = typeof import_node_http.default.validateHeaderName === "function" ? import_node_http.default.validateHeaderName : (name) => {
       if (!/^[\^`\-\w!#$%&'*+.|~]+$/.test(name)) {
@@ -59536,7 +59536,7 @@ var init_headers = __esm({
             result.push(...values.map((value) => [name, value]));
           }
         } else if (init == null) {
-        } else if (typeof init === "object" && !import_node_util2.types.isBoxedPrimitive(init)) {
+        } else if (typeof init === "object" && !import_node_util3.types.isBoxedPrimitive(init)) {
           const method = init[Symbol.iterator];
           if (method == null) {
             result.push(...Object.entries(init));
@@ -59545,7 +59545,7 @@ var init_headers = __esm({
               throw new TypeError("Header pairs must be iterable");
             }
             result = [...init].map((pair) => {
-              if (typeof pair !== "object" || import_node_util2.types.isBoxedPrimitive(pair)) {
+              if (typeof pair !== "object" || import_node_util3.types.isBoxedPrimitive(pair)) {
                 throw new TypeError("Each header pair must be an iterable object");
               }
               return [...pair];
@@ -59972,11 +59972,11 @@ var init_referrer = __esm({
 });
 
 // node_modules/node-fetch/src/request.js
-var import_node_url, import_node_util3, INTERNALS3, isRequest, doBadDataWarn, Request2, getNodeRequestOptions;
+var import_node_url, import_node_util4, INTERNALS3, isRequest, doBadDataWarn, Request2, getNodeRequestOptions;
 var init_request = __esm({
   "node_modules/node-fetch/src/request.js"() {
     import_node_url = require("node:url");
-    import_node_util3 = require("node:util");
+    import_node_util4 = require("node:util");
     init_headers();
     init_body();
     init_is();
@@ -59986,7 +59986,7 @@ var init_request = __esm({
     isRequest = (object) => {
       return typeof object === "object" && typeof object[INTERNALS3] === "object";
     };
-    doBadDataWarn = (0, import_node_util3.deprecate)(
+    doBadDataWarn = (0, import_node_util4.deprecate)(
       () => {
       },
       ".data is not a valid RequestInit property, use .body instead",
@@ -78574,6 +78574,7 @@ var import_node_crypto3 = require("node:crypto");
 
 // utils/inventorySkuDuplicates.js
 var import_node_crypto = require("node:crypto");
+var import_node_util = require("node:util");
 var skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 var rowId = (row) => String(row?.id ?? "").trim();
 function childLists(row) {
@@ -78656,17 +78657,42 @@ function planInventorySkuDuplicateCleanup(products, requestedSku) {
   const revision = (0, import_node_crypto.createHash)("sha256").update(JSON.stringify([rows, targets])).digest("hex");
   return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
-function planBulkInventorySkuCleanup(products, protectedIds) {
+function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds) {
   const groups = findInventorySkuDuplicates(products);
   if (!groups) return null;
   const counts = /* @__PURE__ */ new Map();
   const roots = /* @__PURE__ */ new Map();
+  const rootCounts = /* @__PURE__ */ new Map();
+  const childrenById = /* @__PURE__ */ new Map();
   const count = (row) => counts.set(rowId(row), (counts.get(rowId(row)) ?? 0) + 1);
   for (const product of products) {
+    const id = rowId(product);
     count(product);
-    roots.set(rowId(product), product);
-    for (const list of childLists(product)) for (const child of list) count(child);
+    roots.set(id, product);
+    rootCounts.set(id, (rootCounts.get(id) ?? 0) + 1);
+    for (const [listIndex, list] of childLists(product).entries()) {
+      for (const child of list) {
+        count(child);
+        const childId = rowId(child);
+        const hits = childrenById.get(childId) ?? [];
+        hits.push({ child, parent: product, listIndex });
+        childrenById.set(childId, hits);
+      }
+    }
   }
+  const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) => !["sku", "createdAt", "updatedAt", "lastSynced"].includes(key) && !(["children", "children_models"].includes(key) && Array.isArray(value) && value.length === 0)));
+  const isRedundantShopeeRoot = ({ id, sku, parentId, variantCount }) => {
+    const model = /^shopee-item-(\d+)-model-(\d+)$/.exec(id);
+    if (!model || parentId !== null || variantCount || rootCounts.get(id) !== 1 || protectedPosIds.has(id)) return false;
+    const hits = childrenById.get(id) ?? [];
+    const parent = hits[0]?.parent;
+    const expectedParent = `shopee-item-${model[1]}`;
+    if (rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 || hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length) return false;
+    const root = roots.get(id);
+    if (typeof root.stock !== "number" || !Number.isFinite(root.stock) || root.stock < 0 || Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return false;
+    const fields = comparableModel(root);
+    return hits.every(({ child, parent: owner }) => owner === parent && skuKey(child.sku) === skuKey(sku) && (0, import_node_util.isDeepStrictEqual)(comparableModel(child), fields));
+  };
   const targets = [];
   let remainingGroups = 0;
   const signature = (product) => JSON.stringify(Object.keys(product).sort().filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key)).map((key) => [key, product[key]]));
@@ -78678,6 +78704,9 @@ function planBulkInventorySkuCleanup(products, protectedIds) {
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
+    for (const row of rows) {
+      if (isRedundantShopeeRoot(row)) targets.push(row.id);
+    }
     if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       const key = signature({ ...rootKeeper, stock: 0 });
       for (const row of rows) {
@@ -79250,7 +79279,7 @@ async function cleanupBulkInventoryOnDisk(revision, lookupPosIds) {
         if (id != null) protectedIds.add(String(id).trim());
       }
     }
-    const plan = planBulkInventorySkuCleanup(rows, protectedIds);
+    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds);
     if (!plan) return null;
     const hash2 = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
     return { rows, plan, hash: hash2 };
