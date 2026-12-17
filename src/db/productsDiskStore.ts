@@ -147,6 +147,25 @@ export async function withProductsDiskImportBatch<T>(
   return run;
 }
 
+export function mutateInventoryRowOnDisk(plan: (rows: any[]) => { status: number; before?: any; next?: any }): Promise<number> {
+  const run = writeChain.then(() => withImportBatchFileLock(path.dirname(getProductsDiskPath()), () => {
+    productsCache = null;
+    const rows = readProductsFromDisk();
+    const result = plan(rows);
+    if (result.status !== 200) return result.status;
+    // Không đi qua upsert theo ID: các bản ghi khác phải được giữ nguyên.
+    const index = rows.indexOf(result.before);
+    if (index < 0) return 409;
+    const next = rows.slice();
+    next.splice(index, 1, ...(result.next ? [result.next] : []));
+    writeProductsToDiskSync(next);
+    productsCache = null;
+    return plan(readProductsFromDisk()).status === 404 ? 200 : 503;
+  }));
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 export async function upsertProductsToDisk(products: any[]): Promise<number> {
   const incoming = (Array.isArray(products) ? products : [])
     .map(normalizeProduct)

@@ -27,7 +27,7 @@ import * as oldScheduler from "../cron/index.js";
 import * as scheduler from "../modules/shopee-sync/scheduler.js";
 import { findOrderRecord, resolveOrdersFromRequest } from "../modules/orders/lookupService.js";
 import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCancelAlert.ts";
-import { createProduct, initProductsController } from "../controllers/productsController.js";
+import { createProduct, deleteProduct, initProductsController } from "../controllers/productsController.js";
 
 import { buildCancelReturnCarrierFilter } from "../src/utils/shippingCarrier.ts";
 
@@ -246,6 +246,70 @@ test("createProduct bỏ qua đọc inventory khi được yêu cầu nhưng gi�
   assert.equal(stringFlag.status, 201);
   assert.equal(stringFlag.body.localInventory[0].id, "cached-1");
   assert.equal(cacheCalls, 2);
+});
+
+test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', async () => {
+  const { findInventorySkuDuplicates, planInventoryRowDelete } = await import('../utils/inventorySkuDuplicates.js');
+  const first = { id: 'p1', title: 'Cùng tên', children: [{ id: 'c1', sku: ' BT440 ', stock: 4 }, { id: 'keep', sku: 'KHAC', stock: 7 }] };
+  const second = { id: 'p2', title: 'Cùng tên', children_models: [{ id: 'c2', sku: 'bt440', stock: 9 }] };
+  const rows = [first, ...Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, title: 'Cùng tên', sku: '' })), second];
+  assert.deepEqual(findInventorySkuDuplicates(rows).map(({ sku, rows }) => [sku, rows.map(row => row.id)]), [['bt440', ['c1', 'c2']]]);
+  const result = planInventoryRowDelete(rows, { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
+  assert.equal(result.status, 200);
+  assert.equal(result.before, first);
+  assert.deepEqual(result.next.children, [first.children[1]]);
+  assert.equal(result.next.stock, 7);
+  assert.deepEqual(findInventorySkuDuplicates([result.next, second]), []);
+  assert.equal(second.children_models[0].id, 'c2');
+  assert.equal(planInventoryRowDelete([first, { ...second, children_models: [{ id: 'c1', sku: 'bt440' }] }], { id: 'c1', parentId: 'p1' }).status, 409);
+  assert.equal(planInventoryRowDelete([first, second], { id: 'c1', parentId: 'p1', expectedSku: 'SKU-CŨ' }).status, 409);
+  assert.equal(planInventoryRowDelete([first, { ...first }], { id: 'p1', parentId: null }).status, 409);
+  assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: false }).status, 409);
+  assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: true }).next, null);
+  const mirrored = { ...first, children_models: [{ id: 'c1', sku: 'bt440' }] };
+  const mirroredResult = planInventoryRowDelete([mirrored, second], { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
+  assert.equal(mirroredResult.status, 200);
+  assert.deepEqual(mirroredResult.next.children_models, []);
+  assert.deepEqual(mirroredResult.next.children, [first.children[1]]);
+  const mixed = { id: 'mixed', children: [{ id: 'a', sku: 'bt440' }], children_models: [{ id: 'b', sku: 'KHAC' }] };
+  assert.equal(findInventorySkuDuplicates([mixed, second])[0].rows[0].removesParent, false);
+  assert.equal(planInventoryRowDelete([mixed, second], { id: 'a', parentId: 'mixed', removesParent: false }).status, 200);
+});
+
+test('Kho gốc phân trang hơn 2.000 kết quả, kể cả một SKU kéo dài nhiều trang', async () => {
+  const { findInventorySkuDuplicates, paginateInventorySkuDuplicates } = await import('../utils/inventorySkuDuplicates.js');
+  const records = Array.from({ length: 2002 }, (_, i) => ({ id: `row-${i}`, sku: i < 2000 ? 'SKU-A' : 'SKU-B' }));
+  const groups = findInventorySkuDuplicates(records);
+  const first = paginateInventorySkuDuplicates(groups, 1);
+  assert.equal(first.totalRows, 2002);
+  assert.equal(first.totalGroups, 2);
+  assert.equal(first.totalPages, 21);
+  assert.equal(first.groups[0].totalRows, 2000);
+  assert.equal(first.groups[0].rows.length, 100);
+  assert.equal(paginateInventorySkuDuplicates(groups, 2).groups[0].rows[0].id, 'row-100');
+  const last = paginateInventorySkuDuplicates(groups, 25);
+  assert.equal(last.page, 21);
+  assert.deepEqual(last.groups[0].rows.map(({ id }) => id), ['row-2000', 'row-2001']);
+});
+
+test('Kho gốc không báo xóa thành công nếu nguồn lưu trữ vẫn thấy bản ghi', async () => {
+  let storageStatus = 503;
+  initProductsController({ mutateInventoryRowInStore: async () => storageStatus });
+  const invoke = async () => {
+    const result = { status: 200 };
+    await deleteProduct({ params: { id: 'row-1' }, body: { parentId: null } }, {
+      status(code) { result.status = code; return this; },
+      json(body) { result.body = body; return body; },
+    });
+    return result;
+  };
+  const unconfirmed = await invoke();
+  assert.equal(unconfirmed.status, 503);
+  assert.match(unconfirmed.body.message, /vẫn xuất hiện/);
+  assert.notEqual(unconfirmed.body.success, true);
+
+  storageStatus = 200;
+  assert.deepEqual(await invoke(), { status: 200, body: { success: true, deleted: 'row-1' } });
 });
 
 test('controller accepts a fresh-at-arrival queued push after 20 minutes, but rejects an old direct push', async () => {

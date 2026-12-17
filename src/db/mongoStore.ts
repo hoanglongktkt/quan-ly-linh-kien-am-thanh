@@ -43,6 +43,7 @@ import {
   saveProductsToDisk,
   upsertProductsToDisk,
   deleteProductsByIdsFromDisk,
+  mutateInventoryRowOnDisk,
   countProductsOnDisk,
   loadProductsPageFromDisk,
   stampInventorySortFields,
@@ -1240,6 +1241,50 @@ const SKU_INDEX_SELECT = {
   "data.children_models.title": 1,
   "data.children_models.name": 1,
 };
+
+export async function loadInventorySkuScanRows(limit: number): Promise<any[]> {
+  if (isProductsDiskMode()) return readProductsFromDisk();
+  requireMongo();
+  const docs = await ProductModel.find({})
+    .read("primary")
+    .select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 })
+    .sort({ _id: 1 })
+    .limit(limit + 1)
+    .maxTimeMS(5_000)
+    .lean();
+  // So sánh giới hạn trên số document thực tế, trước khi chuẩn hóa.
+  if (docs.length > limit) throw Object.assign(new Error("inventory_scan_limit"), { code: "INVENTORY_SCAN_LIMIT" });
+  return docsToProducts(docs);
+}
+
+export async function mutateInventoryRowInStore(
+  id: string,
+  plan: (rows: any[]) => { status: number; before?: any; next?: any },
+): Promise<number> {
+  if (isProductsDiskMode()) return mutateInventoryRowOnDisk(plan);
+  requireMongo();
+  const matches = { $or: [
+    { _id: id }, { "data.id": id }, { "data.children.id": id }, { "data.children_models.id": id },
+  ] };
+  const docs = await ProductModel.find(matches).read("primary").limit(2).maxTimeMS(5_000).lean();
+  if (docs.length > 1) return 409;
+  const result = plan(docsToProducts(docs));
+  if (result.status !== 200) return result.status;
+  const doc = docs[0];
+  // Chỉ ghi nếu document còn nguyên như lúc kiểm tra, không upsert lại cha đã bị xóa.
+  const filter = { _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } };
+  if (!result.next) {
+    const deleted = await ProductModel.deleteOne(filter).maxTimeMS(5_000);
+    if (deleted.deletedCount !== 1) return 409;
+  } else {
+    const stamped = stampInventorySortFields(result.next);
+    const updated = await ProductModel.updateOne(filter, { $set: { data: stamped } }).maxTimeMS(5_000);
+    if (updated.modifiedCount !== 1) return 409;
+  }
+  // Đọc lại từ nguồn chính; không báo đã xóa nếu định danh vẫn còn.
+  const remaining = await ProductModel.exists(matches).read("primary").maxTimeMS(5_000);
+  return remaining ? 503 : 200;
+}
 
 /** Index SKU lean — không dump description/ảnh/HTML cả catalog. */
 export async function loadSkuIndexLeanFromStore(): Promise<

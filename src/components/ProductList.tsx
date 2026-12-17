@@ -52,7 +52,7 @@ interface ProductListProps {
   products: Product[];
   onAddProduct: (product: Product) => void | Promise<Product | void>;
   onUpdateProduct: (product: Product, opts?: { save?: boolean }) => void | Promise<any>;
-  onDeleteProduct: (id: string) => void;
+  onDeleteProduct: (id: string, target: InventoryDeleteTarget) => Promise<void>;
   onReplaceProducts?: (products: Product[]) => void;
   onBulkSave?: (updates: BulkSaveProductUpdate[]) => Promise<boolean>;
   onSyncItemVariants?: (itemId: string) => Promise<Product[] | null>;
@@ -101,65 +101,19 @@ function resolveShopeeSyncShopName(shopId: string): string {
   return SHOPEE_SYNC_SUCCESS_SHOP_NAMES[shopId] || `Shop ${shopId}`;
 }
 
-function normalizeDuplicateKey(value: unknown): string {
-  return String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-}
+type InventoryDeleteTarget = {
+  parentId: string | null;
+  expectedSku: string;
+  removesParent?: boolean;
+  variantCount?: number;
+};
 
-/** Nhóm có SKU hoặc tên sản phẩm xuất hiện từ 2 lần trở lên trong danh sách đang tải. */
-function collectDuplicateGroupIds(groups: ProductGroupRow[]): Set<string> {
-  const skuHits = new Map<string, string[]>();
-  const titleHits = new Map<string, string[]>();
-
-  for (const group of groups) {
-    const title = normalizeDuplicateKey(group.displayTitle || group.representative?.title);
-    if (title) {
-      const bucket = titleHits.get(title);
-      if (bucket) bucket.push(group.groupId);
-      else titleHits.set(title, [group.groupId]);
-    }
-
-    const records = group.variants.length > 0 ? group.variants : [group.representative];
-    for (const record of records) {
-      const sku = normalizeDuplicateKey(record?.sku);
-      if (!sku) continue;
-      const bucket = skuHits.get(sku);
-      if (bucket) bucket.push(group.groupId);
-      else skuHits.set(sku, [group.groupId]);
-    }
-  }
-
-  const ids = new Set<string>();
-  for (const owners of titleHits.values()) {
-    if (owners.length > 1) {
-      for (const id of owners) ids.add(id);
-    }
-  }
-  for (const owners of skuHits.values()) {
-    if (owners.length > 1) {
-      for (const id of owners) ids.add(id);
-    }
-  }
-  return ids;
-}
-
-/** ID chụp tại thời điểm bấm lọc — không tính lại khi user sửa SKU. */
-function collectDuplicateSnapshotIds(groups: ProductGroupRow[]): string[] {
-  const groupIds = collectDuplicateGroupIds(groups);
-  const seen = new Set<string>();
-  const snapshot: string[] = [];
-  const push = (id: string | undefined) => {
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    snapshot.push(id);
-  };
-  for (const group of groups) {
-    if (!groupIds.has(group.groupId)) continue;
-    push(group.groupId);
-    push(group.representative?.id);
-    for (const variant of group.variants) push(variant?.id);
-  }
-  return snapshot;
-}
+type InventorySkuGroup = {
+  sku: string;
+  totalRows?: number;
+  rows: Array<{ id: string; parentId: string | null; sku: string; title: string;
+    parentTitle: string | null; modelName: string; removesParent: boolean; variantCount: number }>;
+};
 
 /** Đổi `[831052930] ...` thành toast thân thiện với tên shop. */
 function formatShopeeSyncSuccessToast(shopeeMessage?: string | null): string {
@@ -262,7 +216,61 @@ export default function ProductList({
   const [initToast, setInitToast] = useState<string | null>(null);
   const [isClearingInventory, setIsClearingInventory] = useState(false);
   const [isImportingPrice, setIsImportingPrice] = useState(false);
-  const [duplicateIds, setDuplicateIds] = useState<string[]>([]);
+  const [duplicateGroups, setDuplicateGroups] = useState<InventorySkuGroup[] | null>(null);
+  const [duplicateLoading, setDuplicateLoading] = useState(false);
+  const [duplicateError, setDuplicateError] = useState('');
+  const deletingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const [duplicatePage, setDuplicatePage] = useState({ page: 1, totalPages: 1, totalGroups: 0, totalRows: 0 });
+
+  const loadDuplicateGroups = async (page = 1, removed?: { id: string; parentId: string | null }) => {
+    setDuplicateLoading(true);
+    setDuplicateError('');
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) throw new Error('Vui lòng đăng nhập lại để lọc SKU trùng.');
+      const res = await fetch(`/api/products/duplicates?page=${page}&t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await parseJsonResponse<Partial<typeof duplicatePage> & { success?: boolean; groups?: InventorySkuGroup[]; message?: string }>(res);
+      if (!res.ok || data?.success !== true || !Array.isArray(data.groups)) {
+        throw new Error(data?.message || 'Không thể tải danh sách SKU trùng.');
+      }
+      setDuplicatePage({
+        page: data.page ?? 1,
+        totalPages: data.totalPages ?? 1,
+        totalGroups: data.totalGroups ?? data.groups.length,
+        totalRows: data.totalRows ?? data.groups.reduce((total, group) => total + group.rows.length, 0),
+      });
+      setDuplicateGroups(data.groups);
+      if (removed && data.groups.some(({ rows }) =>
+        rows.some(({ id, parentId }) => id === removed.id && parentId === removed.parentId))) {
+        setDuplicateError('Bản ghi vừa xóa vẫn có trong Kho gốc. Hãy tải lại trước khi thử xóa lần nữa.');
+      }
+    } catch (err) {
+      setDuplicateGroups(null);
+      setDuplicateError(err instanceof Error ? err.message : 'Không thể tải danh sách SKU trùng.');
+    } finally {
+      setDuplicateLoading(false);
+    }
+  };
+
+  const deleteInventoryRow = async (id: string, target: InventoryDeleteTarget, label: string) => {
+    if (deletingRef.current || !confirm(`Xóa ${label} khỏi Kho gốc? Liên kết sàn trỏ tới bản ghi bị xóa có thể mất đích.`)) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      await onDeleteProduct(id, target);
+      if (duplicateGroups !== null) await loadDuplicateGroups(duplicatePage.page, { id, parentId: target.parentId });
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Không xác nhận được kết quả xóa.');
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  };
   const [importResult, setImportResult] = useState<{
     isOpen: boolean;
     message: string;
@@ -726,8 +734,6 @@ export default function ProductList({
     [products],
   );
 
-  const duplicateIdSet = useMemo(() => new Set(duplicateIds), [duplicateIds]);
-
   const filteredGroups = useMemo(() => {
     const filtered = productGroups.filter((group) => {
       const rep = group.representative;
@@ -747,18 +753,11 @@ export default function ProductList({
         stockFilter === 'low' ? group.totalStock > 0 && group.totalStock <= 10 :
         group.totalStock === 0;
 
-      const repId = group.representative?.id;
-      const matchesDuplicate =
-        duplicateIds.length === 0 ||
-        duplicateIdSet.has(group.groupId) ||
-        (repId ? duplicateIdSet.has(repId) : false) ||
-        group.variants.some((variant) => duplicateIdSet.has(variant.id));
-
-      return matchesChannel && matchesCategory && matchesStock && matchesDuplicate;
+      return matchesChannel && matchesCategory && matchesStock;
     });
 
     return filtered;
-  }, [productGroups, channelFilter, categoryFilter, stockFilter, duplicateIds, duplicateIdSet]);
+  }, [productGroups, channelFilter, categoryFilter, stockFilter]);
 
   const displayGroups = useMemo(() => {
     if (!sortField || !sortOrder) return filteredGroups;
@@ -1296,21 +1295,15 @@ export default function ProductList({
               </button>
               <button
                 type="button"
+                disabled={duplicateLoading || deleting}
                 onClick={() => {
-                  if (duplicateIds.length > 0) {
-                    setDuplicateIds([]);
-                    return;
-                  }
-                  setDuplicateIds(collectDuplicateSnapshotIds(productGroups));
+                  if (duplicateGroups !== null) setDuplicateGroups(null);
+                  else void loadDuplicateGroups();
                 }}
-                className={`px-4 py-2.5 text-xs font-extrabold rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  duplicateIds.length > 0
-                    ? 'bg-slate-800 hover:bg-slate-900 text-white shadow-slate-500/10'
-                    : 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/10'
-                }`}
+                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Filter className="w-3.5 h-3.5" />
-                <span>{duplicateIds.length > 0 ? 'Hủy lọc (Hiện tất cả)' : 'Lọc sản phẩm trùng'}</span>
+                <span>{duplicateLoading ? 'Đang quét SKU…' : duplicateGroups !== null ? 'Hủy lọc SKU trùng' : 'Lọc sản phẩm trùng SKU'}</span>
               </button>
               <button
                 onClick={() => {
@@ -1336,6 +1329,50 @@ export default function ProductList({
             </div>
           </div>
 
+          {duplicateError && <p role="alert" className="text-sm text-rose-700">{duplicateError}</p>}
+          {duplicateGroups !== null ? (
+            <section aria-label="SKU trùng trong toàn Kho gốc" className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
+              <h3 className="font-bold">SKU trùng trong toàn Kho gốc</h3>
+              <p className="text-sm text-gray-600">{duplicateGroups.length ? `${duplicatePage.totalGroups} nhóm SKU trùng, ${duplicatePage.totalRows} bản ghi. Chọn đúng bản ghi cần xóa.` : 'Không tìm thấy SKU trùng.'}</p>
+              {duplicateGroups.map(({ sku, rows, totalRows = rows.length }) => (
+                <div key={sku} className="rounded-xl border border-gray-200 p-3">
+                  <h4 className="font-bold">SKU: {rows[0].sku} ({rows.length === totalRows ? totalRows : `${rows.length}/${totalRows}`} bản ghi)</h4>
+                  <ul className="divide-y divide-gray-100">
+                    {rows.map((row, index) => {
+                      const impact = row.removesParent ? ' và sản phẩm cha không còn phân loại'
+                        : row.variantCount ? ` và ${row.variantCount} phân loại đi kèm` : '';
+                      return (
+                        <li key={JSON.stringify([row.parentId, row.id, index])} className="flex items-center justify-between gap-3 py-2">
+                          <div className="min-w-0 text-sm">
+                            <p>{row.parentTitle ? `${row.parentTitle} — ` : ''}{row.modelName || row.title}</p>
+                            <p className="break-all text-xs text-gray-500">Mã nội bộ: {row.id}{row.parentId ? ` · Cha: ${row.parentId}` : ''}{impact ? ` · Xóa dòng này sẽ xóa thêm${impact.slice(3)}` : ''}</p>
+                          </div>
+                          <button type="button" disabled={deleting || duplicateLoading}
+                            className="shrink-0 rounded-lg border border-rose-200 px-3 py-1 text-sm text-rose-700 disabled:opacity-50"
+                            onClick={() => void deleteInventoryRow(row.id, {
+                              parentId: row.parentId, expectedSku: row.sku, removesParent: row.removesParent, variantCount: row.variantCount,
+                            }, `bản ghi "${row.modelName || row.title}" (SKU ${row.sku}, mã ${row.id})${impact}`)}>
+                            Xóa dòng này
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+              {duplicatePage.totalPages > 1 && (
+                <nav aria-label="Trang kết quả SKU trùng" className="flex items-center justify-between gap-3 text-sm">
+                  <button type="button" disabled={duplicateLoading || deleting || duplicatePage.page <= 1}
+                    className="rounded-lg border px-3 py-1 disabled:opacity-50"
+                    onClick={() => void loadDuplicateGroups(duplicatePage.page - 1)}>Trang trước</button>
+                  <span>Trang {duplicatePage.page}/{duplicatePage.totalPages}</span>
+                  <button type="button" disabled={duplicateLoading || deleting || duplicatePage.page >= duplicatePage.totalPages}
+                    className="rounded-lg border px-3 py-1 disabled:opacity-50"
+                    onClick={() => void loadDuplicateGroups(duplicatePage.page + 1)}>Trang sau</button>
+                </nav>
+              )}
+            </section>
+          ) : <>
           {/* Search and Filters Bar */}
           <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex-1 flex flex-col sm:flex-row gap-3">
@@ -1496,8 +1533,6 @@ export default function ProductList({
                     <p className="text-sm font-semibold text-gray-400 tracking-wide">
                       {productsLoading
                         ? 'Đang tải...'
-                        : duplicateIds.length > 0
-                          ? 'Không có sản phẩm trùng SKU hoặc tên'
                           : 'Không tìm thấy sản phẩm'}
                     </p>
                   </td>
@@ -1729,19 +1764,9 @@ export default function ProductList({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (group.hasVariants) {
-                                const ok = confirm(
-                                  `Xóa sản phẩm "${group.displayTitle}" và ${group.variantCount} phân loại khỏi Kho gốc?`
-                                );
-                                if (!ok) return;
-                                group.variants.forEach((v) => onDeleteProduct(v.id));
-                                if (!group.variants.some((v) => v.id === prod.id)) {
-                                  onDeleteProduct(prod.id);
-                                }
-                              } else {
-                                if (!confirm(`Xóa sản phẩm "${group.displayTitle}" khỏi Kho gốc?`)) return;
-                                onDeleteProduct(prod.id);
-                              }
+                              const variantCount = Math.max(prod.children?.length ?? 0, prod.children_models?.length ?? 0);
+                              void deleteInventoryRow(prod.id, { parentId: null, expectedSku: String(prod.sku ?? ''), variantCount },
+                                `sản phẩm "${prod.title}"${variantCount ? ` và ${variantCount} phân loại đi kèm` : ''}`);
                             }}
                             className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                             title="Xóa sản phẩm"
@@ -1889,8 +1914,12 @@ export default function ProductList({
                               </button>
                               <button
                                 onClick={() => {
-                                  if (!confirm(`Xóa phân loại "${child.modelName || child.sku}" khỏi Kho gốc?`)) return;
-                                  onDeleteProduct(child.id);
+                                  const nested = !!(prod.children?.length || prod.children_models?.length);
+                                  const removesParent = nested && [prod.children, prod.children_models].every((list) =>
+                                    !list?.length || (list.length === 1 && String(list[0].id).trim() === String(child.id).trim()));
+                                  void deleteInventoryRow(child.id, {
+                                    parentId: nested ? prod.id : null, expectedSku: String(child.sku ?? ''), removesParent,
+                                  }, `phân loại "${child.modelName || child.sku}"${removesParent ? ' và sản phẩm cha không còn phân loại' : ''}`);
                                 }}
                                 className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                                 title="Xóa phân loại"
@@ -1960,8 +1989,6 @@ export default function ProductList({
             <p className="text-sm font-semibold text-gray-400 tracking-wide">
               {productsLoading
                 ? 'Đang tải...'
-                : duplicateIds.length > 0
-                  ? 'Không có sản phẩm trùng SKU hoặc tên'
                   : 'Không tìm thấy sản phẩm'}
             </p>
           </div>
@@ -2174,6 +2201,8 @@ export default function ProductList({
           </>
         )}
       </div>
+
+          </>}
 
       {activeProduct && (
         <ProductDetailModal

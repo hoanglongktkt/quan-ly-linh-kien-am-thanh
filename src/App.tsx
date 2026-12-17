@@ -2237,33 +2237,22 @@ export default function App() {
     }
   };
 
-  const handleDeleteProduct = async (id: string) => {
-    // Confirm được gọi từ UI (nhóm Parent) hoặc tại đây cho xóa đơn lẻ
+  const handleDeleteProduct = async (id: string, target: {
+    parentId: string | null; expectedSku: string; removesParent?: boolean; variantCount?: number;
+  }) => {
     const token = localStorage.getItem('admin_token');
-    if (token) {
-      try {
-        await fetch(`/api/products/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch (err) {
-        console.error('Delete product error:', err);
-      }
+    if (!token) throw new Error('Vui lòng đăng nhập lại để xóa bản ghi.');
+    const response = await fetch(`/api/products/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(target),
+    });
+    const data = await parseJsonResponse<{ success?: boolean; deleted?: string; message?: string }>(response);
+    if (!response.ok || data?.success !== true || data.deleted !== id) {
+      throw new Error(data?.message || 'Máy chủ chưa xác nhận xóa bản ghi.');
     }
-    setProducts((prev) =>
-      prev
-        .map((p) => {
-          const children = Array.isArray(p.children) ? p.children : p.children_models;
-          if (!children?.length) return p;
-          if (!children.some((c) => c.id === id)) return p;
-          const nextChildren = children.filter((c) => c.id !== id);
-          if (nextChildren.length === 0) return null;
-          const totalStock = nextChildren.reduce((s, c) => s + (Number(c.stock) || 0), 0);
-          return { ...p, children: nextChildren, stock: totalStock };
-        })
-        .filter((p): p is Product => p != null && p.id !== id)
-    );
-    setSelectedIds((prev) => prev.filter((item) => item !== id));
+    setSelectedIds([]);
+    await fetchProducts({ page: 1, pageSize: productsMeta.pageSize });
   };
 
   const handleSyncItemVariants = async (itemId: string): Promise<Product[] | null> => {
