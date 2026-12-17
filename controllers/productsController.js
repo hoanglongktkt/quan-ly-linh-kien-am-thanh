@@ -10,7 +10,7 @@ import {
   resolveProductWithShopeeMapping,
 } from "../services/stockSyncQueue.js";
 
-import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, paginateInventorySkuDuplicates, planInventoryRowDelete, planInventorySkuDuplicateCleanup } from "../utils/inventorySkuDuplicates.js";
+import { DUPLICATE_SCAN_LIMIT, INVENTORY_DUPLICATE_SELECTION_LIMIT, findInventorySkuDuplicates, paginateInventorySkuDuplicates, planInventoryRowDelete, planInventorySkuDuplicateCleanup } from "../utils/inventorySkuDuplicates.js";
 
 const PRODUCTS_PAGE_SIZE_DEFAULT = 50;
 const PRODUCTS_PAGE_SIZE_MAX = 50;
@@ -1601,6 +1601,36 @@ export async function cleanupInventorySkuDuplicatesBulk(req, res) {
   } catch (err) {
     console.error("[Products] Bulk duplicate cleanup failed", { code: err?.code });
     return res.status(503).json({ message: "Không xác nhận được kết quả dọn toàn kho. Hãy tải lại Kho gốc trước khi thử lại." });
+  }
+}
+
+export async function cleanupInventorySkuSelection(req, res) {
+  res.set('Cache-Control', 'no-store');
+  const actor = req.user?.username;
+  if (req.user?.role !== 'admin' || typeof actor !== 'string' || !actor) {
+    return res.status(403).json({ message: 'Chỉ quản trị viên được xóa theo lựa chọn.' });
+  }
+  if (!deps.isProductsDiskMode()) return res.status(409).json({ message: 'Xóa theo lựa chọn chỉ hỗ trợ Kho gốc lưu tệp.' });
+  const { action, targets, revision } = req.body ?? {};
+  const validText = (value) => typeof value === 'string' && value.trim() && value.length <= 256;
+  if (!['suggest', 'preview', 'apply'].includes(action) || (action !== 'suggest' && (
+    !Array.isArray(targets) || !targets.length || targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT ||
+    targets.some((row) => !validText(row?.id) || !validText(row?.sku) || (row.parentId !== null && !validText(row.parentId)))
+  )) || (action === 'apply' && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)))) {
+    return res.status(400).json({ message: 'Danh sách dòng chọn hoặc mã xem trước không hợp lệ.' });
+  }
+  const canApply = deps.isBulkInventoryCleanupEnabled();
+  if (action === 'apply' && !canApply) return res.status(409).json({ message: 'Chỉ được xóa khi đã dừng các luồng ghi Kho gốc và POS, và bật chế độ bảo trì.' });
+  try {
+    const selection = action === 'suggest' ? null : targets.map(({ id, parentId, sku }) => ({ id: id.trim(), parentId: parentId?.trim() ?? null, sku: sku.trim() }));
+    const { status, ...result } = await deps.cleanupInventorySelectionOnDisk(selection, action === 'apply' ? revision : null, actor);
+    if (status === 409) return res.status(409).json({ message: result.message ?? 'Dữ liệu đã thay đổi. Hãy xem trước lại.' });
+    if (status === 422) return res.status(422).json({ message: 'Vượt giới hạn an toàn. Không xóa dòng nào.' });
+    if (status !== 200) throw new Error('inventory_cleanup_selection_unconfirmed');
+    return res.json({ success: true, canApply, ...result });
+  } catch (err) {
+    console.error('[Products] Selected SKU cleanup failed', { code: err?.code });
+    return res.status(503).json({ message: 'Không xác nhận được kết quả. Hãy tải lại Kho gốc trước khi thử lại.' });
   }
 }
 

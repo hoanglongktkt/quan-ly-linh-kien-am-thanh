@@ -5,7 +5,7 @@
 import fs from "fs";
 import path from "path";
 import { createHash, randomUUID } from "node:crypto";
-import { planBulkInventorySkuCleanup } from "../../utils/inventorySkuDuplicates.js";
+import { planBulkInventorySkuCleanup, planInventoryDuplicateSelection } from "../../utils/inventorySkuDuplicates.js";
 import { getChannelListingsDiskPath } from "./channelListingsDiskStore.ts";
 import { commitImportBatchFiles, commitPosStockEditFiles, recoverImportBatchFiles, withImportBatchFileLock } from "../../utils/importBatchFiles.js";
 import { applyPosStockEdit, planPosStockEdit } from "../../modules/orders/posOrderEdit.ts";
@@ -251,6 +251,61 @@ export async function cleanupBulkInventoryOnDisk(
     productsCache = null;
     return { status: 200, ...result, deletedCount: removed.length, batchId };
   }));
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+export async function cleanupInventorySelectionOnDisk(
+  targets: Array<{ id: string; parentId: string | null; sku: string }> | null,
+  revision: string | null,
+  actor: string,
+  lookupPosIds: (ids: string[]) => Promise<Set<string>>,
+) {
+  const file = getProductsDiskPath();
+  const dir = path.dirname(file);
+  const snapshot = () => {
+    if (fs.existsSync(path.join(dir, '.import-batch-journal.json'))) throw new Error('inventory_cleanup_pending_journal');
+    const rows = readCleanupArray(file, true);
+    const listings = readCleanupArray(getChannelListingsDiskPath(), true)
+      .concat(readCleanupArray(path.join(dir, 'product_listings.json'), true));
+    const linkedIds = new Set<string>();
+    for (const listing of listings) {
+      for (const id of [listing.linkedProductId, listing.linkedProduct?.id]) {
+        if (id != null) linkedIds.add(String(id).trim());
+      }
+    }
+    const hash = createHash('sha256').update(JSON.stringify([actor, targets, rows, listings])).digest('hex');
+    return { rows, linkedIds, hash };
+  };
+  const before = snapshot();
+  const candidates = targets ?? planInventoryDuplicateSelection(before.rows, null, new Set(), before.linkedIds).targets;
+  if (!candidates) return { status: 422 };
+  const ids = new Set(candidates.flatMap(({ id, parentId }) => parentId ? [id, parentId] : [id]));
+  // Chế độ bảo trì phải dừng cả POS: file lock không bao phủ thao tác ghi MongoDB.
+  const posIds = ids.size ? await lookupPosIds([...ids]) : new Set<string>();
+  const reviewedHash = createHash('sha256').update(JSON.stringify([before.hash, [...posIds].sort()])).digest('hex');
+  if (revision && revision !== reviewedHash) return { status: 409 };
+  const check = () => {
+    const current = snapshot();
+    if (current.hash !== before.hash) return { status: 409 };
+    const plan = planInventoryDuplicateSelection(current.rows, targets, posIds, current.linkedIds);
+    if (plan.status !== 200) return { status: plan.status, message: plan.message };
+    if (!targets) return { status: 200, targets: plan.targets?.filter(({ id }) => ids.has(id)) ?? [] };
+    if (!revision) return { status: 200, revision: reviewedHash, review: plan.review };
+    if (!plan.next || !plan.originals || !plan.review) throw new Error('inventory_cleanup_invalid_plan');
+    const batchId = randomUUID();
+    const backupDir = path.join(dir, 'inventory-cleanup-backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, `${batchId}.json`), JSON.stringify({ revision, actor, targets, originals: plan.originals }),
+      { flag: 'wx', mode: 0o600, flush: true });
+    const temp = `${file}.cleanup-${batchId}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(plan.next), { flag: 'wx', flush: true });
+    fs.renameSync(temp, file);
+    productsCache = null;
+    return { status: 200, batchId, deletedCount: targets.length };
+  };
+  if (!revision) return check();
+  const run = writeChain.then(() => withImportBatchFileLock(dir, check));
   writeChain = run.then(() => undefined, () => undefined);
   return run;
 }

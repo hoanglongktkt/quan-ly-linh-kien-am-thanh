@@ -108,6 +108,11 @@ type InventoryDeleteTarget = {
   variantCount?: number;
 };
 
+type DuplicateSelection = { id: string; parentId: string | null; sku: string };
+type DuplicateReviewRow = DuplicateSelection & { title: string; modelName: string; parentTitle: string | null; stock?: number; sellingPrice?: number; importPrice?: number; mappingRisk?: boolean };
+type DuplicateReview = { sku: string; chosen: DuplicateReviewRow[]; kept: DuplicateReviewRow[] };
+const duplicateSelectionKey = ({ id, parentId, sku }: DuplicateSelection) => JSON.stringify([parentId, id, sku.trim().replace(/\s+/g, ' ').toLowerCase()]);
+
 type InventorySkuGroup = {
   sku: string;
   totalRows?: number;
@@ -221,6 +226,10 @@ export default function ProductList({
   const [duplicateCleanupSku, setDuplicateCleanupSku] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState('');
   const [bulkCleanupBusy, setBulkCleanupBusy] = useState(false);
+  const [duplicateSelection, setDuplicateSelection] = useState(new Map<string, DuplicateSelection>());
+  const [duplicateReview, setDuplicateReview] = useState<{ review: DuplicateReview[]; revision: string; canApply: boolean } | null>(null);
+  const [duplicateReviewPage, setDuplicateReviewPage] = useState(0);
+  const [duplicateNotice, setDuplicateNotice] = useState('');
   const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -259,60 +268,65 @@ export default function ProductList({
     }
   };
 
-  const cleanupAllDuplicateSkus = async () => {
-    if (deletingRef.current) return;
+  const runDuplicateSelection = async (action: 'suggest' | 'preview' | 'apply') => {
+    if (deletingRef.current || (action !== 'suggest' && !duplicateSelection.size) || (action === 'apply' && !duplicateReview?.canApply)) return;
     deletingRef.current = true;
     setBulkCleanupBusy(true);
     setDuplicateError('');
+    setDuplicateNotice('');
+    const revision = action === 'apply' ? duplicateReview?.revision : undefined;
+    setDuplicateReview(null);
     try {
       const token = localStorage.getItem('admin_token');
       if (!token) throw new Error('Vui lòng đăng nhập lại để dọn SKU trùng.');
-      const request = async (revision?: string) => {
-        const res = await fetch('/api/products/duplicates/cleanup-bulk', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ revision }),
-        });
-        const data = await parseJsonResponse<{
-          success?: boolean; revision: string; canApply: boolean; message?: string;
-          totalGroups: number; remainingGroups: number; deleteCount: number; deletedCount?: number;
-          blocked?: Partial<Record<'identity' | 'pos' | 'stockOrPrice' | 'differentData' | 'other', number>>;
-        }>(res);
-        if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU trùng toàn kho.');
-        return data;
-      };
-      const preview = await request();
-      const reasons = [
-        [preview.blocked?.identity, 'Không xác định được duy nhất sản phẩm cha và biến thể'],
-        [preview.blocked?.pos, 'Có tham chiếu hoặc giữ chỗ POS'],
-        [preview.blocked?.stockOrPrice, 'Khác hoặc thiếu thông tin tồn kho/giá'],
-        [preview.blocked?.differentData, 'Khác dữ liệu sản phẩm ngoài tên hiển thị'],
-        [preview.blocked?.other, 'Không có dòng dư đáp ứng điều kiện xóa'],
-      ].filter(([count]) => Number(count) > 0).map(([count, label]) => `– ${label}: ${count} nhóm`);
-      const details = reasons.length ? `\nLý do giữ lại (một nhóm có thể có nhiều lý do):\n${reasons.join('\n')}` : '';
-      const summary = `Tìm thấy ${preview.totalGroups} nhóm SKU trùng. Có thể xóa ${preview.deleteCount} bản dư; dự kiến còn ${preview.remainingGroups} nhóm trùng cần xem lại.${details}`;
-      if (!preview.deleteCount || !preview.canApply) {
-        alert(`${summary}${preview.deleteCount && !preview.canApply ? '\nChỉ được xóa trong cửa sổ bảo trì Kho gốc.' : ''}`);
-        return;
-      }
-      if (!confirm(`${summary}\nSẽ sao lưu các bản dư trước khi xóa. Dọn toàn Kho gốc?`)) return;
-      const result = await request(preview.revision);
-      alert(`Đã xóa ${result.deletedCount ?? 0} bản dư. Còn ${result.remainingGroups} nhóm SKU trùng cần xem lại.`);
-      await Promise.all([
-        loadDuplicateGroups(),
-        onRefreshProducts?.({ page: 1, append: false, forceRefresh: true }),
-      ]);
+      const res = await fetch('/api/products/duplicates/selection', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, revision, targets: action === 'suggest' ? undefined : [...duplicateSelection.values()] }),
+      });
+      const data = await parseJsonResponse<{
+        success?: boolean; revision: string; canApply: boolean; message?: string;
+        targets?: DuplicateSelection[]; review?: DuplicateReview[]; deletedCount?: number; batchId?: string;
+      }>(res);
+      if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể xử lý danh sách SKU đã chọn.');
+      if (action === 'suggest') {
+        const suggested = data.targets ?? [];
+        setDuplicateSelection(new Map(suggested.map((row) => [duplicateSelectionKey(row), row])));
+        setDuplicateNotice(suggested.length ? `Đã chọn ${suggested.length} dòng đề xuất. Bạn có thể đổi lựa chọn trước khi xem trước.` : 'Không có đề xuất phù hợp. Bạn có thể tự chọn các dòng bên dưới.');
+      } else if (action === 'preview' && data.review && data.revision) {
+        setDuplicateReview({ review: data.review, revision: data.revision, canApply: data.canApply });
+        setDuplicateReviewPage(0);
+      } else if (action === 'apply' && data.batchId) {
+        setDuplicateSelection(new Map());
+        setDuplicateNotice(`Đã xóa ${data.deletedCount} dòng. Mã bản sao lưu: ${data.batchId}.`);
+        await Promise.all([
+          loadDuplicateGroups(),
+          onRefreshProducts?.({ page: 1, append: false, forceRefresh: true }),
+        ]);
+      } else throw new Error('Phản hồi chưa xác nhận được kết quả. Hãy tải lại Kho gốc.');
     } catch (err) {
-      setDuplicateError(err instanceof Error ? err.message : 'Không thể dọn SKU trùng toàn kho.');
+      setDuplicateError(err instanceof Error ? err.message : 'Không thể xử lý danh sách SKU đã chọn.');
     } finally {
       deletingRef.current = false;
       setBulkCleanupBusy(false);
     }
   };
 
+  const toggleDuplicateRow = (row: DuplicateSelection) => {
+    const key = duplicateSelectionKey(row);
+    setDuplicateReview(null);
+    setDuplicateSelection((previous) => {
+      const next = new Map(previous);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, { id: row.id, parentId: row.parentId, sku: row.sku });
+      return next;
+    });
+  };
+
   const cleanupDuplicateSku = async (sku: string) => {
     if (deletingRef.current || !confirm(`Tự động dọn SKU ${sku}? Bản trong sản phẩm cha sẽ được giữ lại; chỉ bản độc lập dư mới bị xóa.`)) return;
     deletingRef.current = true;
+    setDuplicateReview(null);
     setDuplicateCleanupSku(sku);
     setDuplicateError('');
     try {
@@ -340,6 +354,7 @@ export default function ProductList({
     deletingRef.current = true;
     setDeleting(true);
     try {
+      setDuplicateReview(null);
       await onDeleteProduct(id, target);
       if (duplicateGroups !== null) await loadDuplicateGroups(duplicatePage.page, { id, parentId: target.parentId });
     } catch (err) {
@@ -1373,23 +1388,20 @@ export default function ProductList({
               </button>
               <button
                 type="button"
-                disabled={duplicateLoading || deleting}
+                disabled={duplicateLoading || deleting || bulkCleanupBusy || duplicateCleanupSku !== null}
                 onClick={() => {
-                  if (duplicateGroups !== null) setDuplicateGroups(null);
+                  if (duplicateGroups !== null) {
+                    setDuplicateGroups(null);
+                    setDuplicateSelection(new Map());
+                    setDuplicateReview(null);
+                    setDuplicateNotice('');
+                  }
                   else void loadDuplicateGroups();
                 }}
                 className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Filter className="w-3.5 h-3.5" />
                 <span>{duplicateLoading ? 'Đang quét SKU…' : duplicateGroups !== null ? 'Hủy lọc SKU trùng' : 'Lọc sản phẩm trùng SKU'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null}
-                onClick={() => void cleanupAllDuplicateSkus()}
-                className="px-4 py-2.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
-              >
-                <span>{bulkCleanupBusy ? 'Đang xử lý toàn kho…' : 'Dọn SKU trùng toàn kho'}</span>
               </button>
               <button
                 onClick={() => {
@@ -1420,6 +1432,45 @@ export default function ProductList({
             <section aria-label="SKU trùng trong toàn Kho gốc" className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
               <h3 className="font-bold">SKU trùng trong toàn Kho gốc</h3>
               <p className="text-sm text-gray-600">{duplicateGroups.length ? `${duplicatePage.totalGroups} nhóm SKU trùng, ${duplicatePage.totalRows} bản ghi. Chọn đúng bản ghi cần xóa.` : 'Không tìm thấy SKU trùng.'}</p>
+              {duplicateNotice && <p role="status" className="text-sm text-emerald-800">{duplicateNotice}</p>}
+              <fieldset disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="flex flex-wrap items-center gap-3 text-sm disabled:opacity-60">
+                <span>Đã chọn {duplicateSelection.size} dòng trên toàn kho</span>
+                <button type="button" className="rounded-lg border px-3 py-1" onClick={() => void runDuplicateSelection('suggest')}>Chọn đề xuất toàn kho</button>
+                <button type="button" disabled={!duplicateSelection.size} className="rounded-lg border px-3 py-1 disabled:opacity-50" onClick={() => { setDuplicateSelection(new Map()); setDuplicateReview(null); }}>Bỏ chọn tất cả</button>
+                <button type="button" disabled={!duplicateSelection.size} className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runDuplicateSelection('preview')}>Xem trước xóa {duplicateSelection.size} dòng</button>
+              </fieldset>
+              {bulkCleanupBusy && <p role="status" className="text-sm">Đang xử lý danh sách…</p>}
+              {duplicateReview && (
+                <section aria-label="Xem trước xóa SKU" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+                  <h4 className="font-bold">Xem trước: xóa {duplicateSelection.size} dòng trong {duplicateReview.review.length} nhóm</h4>
+                  <p>Không gộp tồn, giá hoặc tự chuyển liên kết. Dòng còn lại giữ dữ liệu hiện tại; sản phẩm cha được tính lại tồn nếu xóa biến thể.</p>
+                  <ul className="max-h-96 space-y-2 overflow-auto">
+                    {duplicateReview.review.slice(duplicateReviewPage * 20, (duplicateReviewPage + 1) * 20).map(({ sku, chosen, kept }) => (
+                      <li key={sku} className="rounded-lg border bg-white p-2">
+                        <strong>SKU: {sku}</strong>
+                        {[...chosen, ...kept].map((row, index) => (
+                          <div key={`${duplicateSelectionKey(row)}:${index}`} className="break-words">
+                            <span className={index < chosen.length ? 'font-semibold text-rose-700' : 'font-semibold text-emerald-800'}>{index < chosen.length ? 'Xóa: ' : 'Giữ: '}</span>
+                            {row.parentTitle ? `${row.parentTitle} — ` : ''}{row.modelName || row.title || row.id} · {row.id} · Tồn: {row.stock ?? '—'} · Giá bán: {row.sellingPrice ?? '—'} · Giá nhập: {row.importPrice ?? '—'}
+                            {row.mappingRisk && <span className="font-semibold text-rose-700"> · Có thể mất đích liên kết sàn</span>}
+                            {index < chosen.length && <button type="button" className="ml-2 underline" onClick={() => toggleDuplicateRow(row)}>Bỏ chọn dòng</button>}
+                          </div>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                  {duplicateReview.review.length > 20 && <div className="flex items-center gap-3">
+                    <button type="button" className="rounded border px-2 disabled:opacity-50" disabled={duplicateReviewPage === 0} onClick={() => setDuplicateReviewPage(duplicateReviewPage - 1)}>Trang trước</button>
+                    <span>{duplicateReviewPage + 1}/{Math.ceil(duplicateReview.review.length / 20)}</span>
+                    <button type="button" className="rounded border px-2 disabled:opacity-50" disabled={(duplicateReviewPage + 1) * 20 >= duplicateReview.review.length} onClick={() => setDuplicateReviewPage(duplicateReviewPage + 1)}>Trang sau</button>
+                  </div>}
+                  {!duplicateReview.canApply && <p>Để xóa: dừng đồng bộ, nhập kho và ghi tồn/POS; bật INVENTORY_BULK_CLEANUP_MAINTENANCE=1 trên cPanel rồi khởi động lại và xem trước lại.</p>}
+                  <div className="flex flex-wrap gap-3">
+                    <button type="button" className="rounded-lg border px-3 py-1" onClick={() => setDuplicateReview(null)}>Quay lại chọn</button>
+                    <button type="button" disabled={!duplicateReview.canApply || bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runDuplicateSelection('apply')}>Xác nhận xóa {duplicateSelection.size} dòng</button>
+                  </div>
+                </section>
+              )}
               {duplicateGroups.map(({ sku, rows, totalRows = rows.length }) => (
                 <div key={sku} className="rounded-xl border border-gray-200 p-3">
                   <div className="flex items-center justify-between gap-3">
@@ -1440,7 +1491,11 @@ export default function ProductList({
                             <p>{row.parentTitle ? `${row.parentTitle} — ` : ''}{row.modelName || row.title}</p>
                             <p className="break-all text-xs text-gray-500">Mã nội bộ: {row.id}{row.parentId ? ` · Cha: ${row.parentId}` : ''}{impact ? ` · Xóa dòng này sẽ xóa thêm${impact.slice(3)}` : ''}</p>
                           </div>
-                          <button type="button" disabled={deleting || duplicateLoading}
+                          <label className="flex shrink-0 items-center gap-2 text-sm text-rose-700">
+                            <input type="checkbox" disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} checked={duplicateSelection.has(duplicateSelectionKey(row))} onChange={() => toggleDuplicateRow(row)} />
+                            Chọn xóa
+                          </label>
+                          <button type="button" disabled={deleting || duplicateLoading || bulkCleanupBusy}
                             className="shrink-0 rounded-lg border border-rose-200 px-3 py-1 text-sm text-rose-700 disabled:opacity-50"
                             onClick={() => void deleteInventoryRow(row.id, {
                               parentId: row.parentId, expectedSku: row.sku, removesParent: row.removesParent, variantCount: row.variantCount,

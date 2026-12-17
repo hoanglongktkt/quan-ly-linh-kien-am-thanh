@@ -4,6 +4,7 @@ import {
   listInventorySkuDuplicates,
   cleanupInventorySkuDuplicates,
   cleanupInventorySkuDuplicatesBulk,
+  cleanupInventorySkuSelection,
   searchProducts,
   handleProductSyncShopee,
   updateProductPrice,
@@ -31,6 +32,7 @@ router.get("/search", searchProducts);
 router.get("/duplicates", listInventorySkuDuplicates);
 router.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
 router.post("/duplicates/cleanup-bulk", cleanupInventorySkuDuplicatesBulk);
+router.post("/duplicates/selection", cleanupInventorySkuSelection);
 router.get("/sku-duplicates", listInventorySkuDuplicates);
 router.post("/sync-shopee", handleProductSyncShopee);
 router.post("/update-price", updateProductPrice);

@@ -1,7 +1,7 @@
 import { hasShipmentWaybill, markShipmentReview, reconcileShipmentReview } from './modules/orders/shipmentReview.ts';
 import { readShopeePushData, extractShopeeWebhookRawStatus } from "./modules/webhooks/pushData.ts";
 import express from "express";
-import { cleanupBulkInventoryOnDisk, withProductsDiskImportBatch } from "./src/db/productsDiskStore.ts";
+import { cleanupBulkInventoryOnDisk, cleanupInventorySelectionOnDisk, withProductsDiskImportBatch } from "./src/db/productsDiskStore.ts";
 import operationsRoutes, { startDefaultOperationsHealthMonitor } from "./routes/operationsRoutes.js";
 import { observeWebhookStage } from "./modules/operations/telemetry.js";
 import { yieldSyncIfWebhookWaiting, isSyncControlError } from "./modules/shopee-sync/syncYield.js";
@@ -23239,6 +23239,8 @@ async function startServer() {
     mutateInventoryRowInStore,
     mutateInventorySkuDuplicatesInStore,
     cleanupBulkInventoryOnDisk: (revision: string | null) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds),
+    cleanupInventorySelectionOnDisk: (targets: Parameters<typeof cleanupInventorySelectionOnDisk>[0], revision: string | null, actor: string) =>
+      cleanupInventorySelectionOnDisk(targets, revision, actor, loadInventoryCleanupPosIds),
     isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",
     loadProductsPageFromStore,
     loadProductsByIdsFromStore,

@@ -331,6 +331,46 @@ test('Dọn toàn kho giữ biến thể Shopee và chỉ xóa dòng đứng ri�
   assert.deepEqual(preview([{ ...root, stock: undefined }, parent]).targets, []);
 });
 
+test('Xóa SKU theo lựa chọn xử lý 1.317 nhóm dù khác tồn, giá hoặc dữ liệu', async () => {
+  const { planInventoryDuplicateSelection: plan } = await import('../utils/inventorySkuDuplicates.js');
+  const products = Array.from({ length: 1317 }, (_, i) => [
+    { id: `keep-${i}`, sku: `SKU-${i}`, stock: 3, sellingPrice: 200 },
+    { id: `extra-${i}`, sku: `sku-${i}`, stock: 8, sellingPrice: 100, description: 'Thông tin riêng' },
+  ]).flat();
+  const targets = plan(products, null, new Set(), new Set()).targets;
+  assert.equal(targets.length, 1317);
+  const chosen = plan(products, targets, new Set(), new Set(['extra-0']));
+  assert.equal(chosen.status, 200);
+  assert.equal(chosen.originals.length, 1317);
+  assert.deepEqual(chosen.next, products.filter((p) => p.id.startsWith('keep-')));
+  const first = chosen.review.find((group) => group.sku === 'sku-0');
+  assert.equal(first.chosen[0].stock, 8);
+  assert.equal(first.chosen[0].mappingRisk, true);
+  assert.equal(first.kept[0].stock, 3);
+  assert.equal(plan(products, targets, new Set(['extra-999']), new Set()).status, 409);
+  assert.equal(plan(products, [...targets, { id: 'keep-0', sku: 'SKU-0', parentId: null }], new Set(), new Set()).status, 409);
+});
+
+test('Xóa SKU theo lựa chọn phân biệt root Shopee, xử lý mirror và giữ biến thể cuối', async () => {
+  const { planInventoryDuplicateSelection: plan } = await import('../utils/inventorySkuDuplicates.js');
+  const variant = { id: 'shopee-item-10-model-20', sku: 'A', stock: 3 };
+  const other = { id: 'other', sku: 'B', stock: 11 };
+  const parent = { id: 'shopee-item-10', children: [variant, other], children_models: [{ ...variant }, { ...other }] };
+  const root = { ...variant, stock: 9, description: 'Khác dữ liệu' };
+  const target = { id: root.id, sku: 'A', parentId: null };
+  const selected = plan([root, parent], [target], new Set(), new Set([root.id]));
+  assert.deepEqual(selected.next, [parent]);
+  assert.equal(selected.review[0].chosen[0].mappingRisk, false);
+  assert.equal(plan([root, parent], [{ ...target, parentId: parent.id }], new Set(), new Set()).status, 409);
+  const keeper = { id: 'keep-a', sku: 'A' };
+  const edited = plan([keeper, parent], [{ ...target, parentId: parent.id }], new Set(), new Set());
+  assert.deepEqual(edited.next, [keeper, { ...parent, stock: 11, children: [other], children_models: [other] }]);
+  assert.deepEqual(edited.originals, [{ index: 1, product: parent }]);
+  assert.equal(plan([keeper, { id: 'keep-b', sku: 'B' }, parent], [
+    { ...target, parentId: parent.id }, { id: other.id, sku: 'B', parentId: parent.id },
+  ], new Set(), new Set()).status, 409);
+});
+
 test('Kho gốc phân trang hơn 2.000 kết quả, kể cả một SKU kéo dài nhiều trang', async () => {
   const { findInventorySkuDuplicates, paginateInventorySkuDuplicates } = await import('../utils/inventorySkuDuplicates.js');
   const records = Array.from({ length: 2002 }, (_, i) => ({ id: `row-${i}`, sku: i < 2000 ? 'SKU-A' : 'SKU-B' }));

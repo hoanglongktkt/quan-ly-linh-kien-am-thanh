@@ -78726,6 +78726,112 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
   }
   return { targets, totalGroups: groups.length, remainingGroups, blocked };
 }
+var inventoryDuplicateSelectionKey = ({ sku, id, parentId }) => JSON.stringify([skuKey(sku), parentId, id]);
+var INVENTORY_DUPLICATE_SELECTION_LIMIT = 5e3;
+function planInventoryDuplicateSelection(products, selection, posIds, linkedIds) {
+  const groups = findInventorySkuDuplicates(products);
+  if (!groups) return { status: 422 };
+  const roots = /* @__PURE__ */ new Map();
+  const positions = /* @__PURE__ */ new Map();
+  const add = (row, parent, field) => {
+    const id = rowId(row);
+    const hits = positions.get(id) ?? [];
+    hits.push({ row, parent, field });
+    positions.set(id, hits);
+  };
+  for (const root of products) {
+    const id = rowId(root);
+    roots.set(id, (roots.get(id) ?? 0) + 1);
+    add(root, null, null);
+    for (const field of ["children", "children_models"]) {
+      if (Array.isArray(root[field])) for (const child of root[field]) add(child, root, field);
+    }
+  }
+  const resolve = (entry) => {
+    const hits = positions.get(entry.id) ?? [];
+    const rootHits = hits.filter(({ parent }) => !parent);
+    const childHits = hits.filter(({ parent }) => parent);
+    const childOwner = childHits[0]?.parent;
+    const validChild = childOwner && roots.get(rowId(childOwner)) === 1 && childHits.every(({ parent, row }) => parent === childOwner && skuKey(row.sku) === skuKey(entry.sku)) && new Set(childHits.map(({ field }) => field)).size === childHits.length;
+    const model = /^shopee-item-(\d+)-model-\d+$/.exec(entry.id);
+    const sameModel = rootHits.length === 1 && validChild && model && rowId(childOwner) === `shopee-item-${model[1]}` && skuKey(rootHits[0].row.sku) === skuKey(entry.sku);
+    const match2 = entry.parentId === null ? rootHits.length === 1 && (!childHits.length || sameModel) && rootHits[0] : validChild && rowId(childOwner) === entry.parentId && !rootHits.length && childHits[0];
+    if (!match2 || skuKey(match2.row.sku) !== skuKey(entry.sku)) return { reason: "Kh\xF4ng x\xE1c \u0111\u1ECBnh \u0111\u01B0\u1EE3c duy nh\u1EA5t d\xF2ng c\u1EA7n x\xF3a." };
+    if (entry.variantCount || !match2.parent && ["models", "variations"].some((field) => match2.row[field]?.length)) {
+      return { reason: "D\xF2ng n\xE0y l\xE0 s\u1EA3n ph\u1EA9m cha c\xF3 ph\xE2n lo\u1EA1i." };
+    }
+    if (posIds.has(entry.id) || entry.parentId && posIds.has(entry.parentId) || (match2.parent ? childHits : [match2]).some(({ row }) => Object.keys(row).some((key) => /reserv|allocat/i.test(key) && Boolean(row[key])))) return { reason: "C\xF3 tham chi\u1EBFu ho\u1EB7c gi\u1EEF ch\u1ED7 POS." };
+    return { ...match2, mappingRisk: linkedIds.has(entry.id) && !sameModel };
+  };
+  if (!selection) {
+    const targets = [];
+    for (const { rows } of groups) {
+      const candidates = rows.map((row) => ({ row, match: resolve(row) }));
+      const keepers = candidates.filter(({ row, match: match2 }) => row.parentId !== null || match2.reason || match2.mappingRisk);
+      const keeper = keepers.length === 1 ? keepers[0] : keepers.length === 0 ? candidates[0] : null;
+      if (!keeper) continue;
+      for (const candidate of candidates) {
+        if (candidate !== keeper && candidate.row.parentId === null && !candidate.match.reason) {
+          const { id, parentId, sku } = candidate.row;
+          targets.push({ id, parentId, sku });
+        }
+      }
+    }
+    return targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT ? { status: 422 } : { status: 200, targets };
+  }
+  const pending = new Set(selection.map(inventoryDuplicateSelectionKey));
+  if (pending.size !== selection.length) return { status: 409, message: "Danh s\xE1ch ch\u1EE9a d\xF2ng ch\u1ECDn l\u1EB7p." };
+  const rootDeletes = /* @__PURE__ */ new Set();
+  const childDeletes = /* @__PURE__ */ new Map();
+  const review = [];
+  const describe = (entry) => {
+    const hits = positions.get(entry.id) ?? [];
+    const row = hits.find(({ parent, row: row2 }) => (parent ? rowId(parent) : null) === entry.parentId && skuKey(row2.sku) === skuKey(entry.sku))?.row;
+    return { ...entry, stock: row?.stock, sellingPrice: row?.sellingPrice, importPrice: row?.importPrice };
+  };
+  for (const { sku, rows } of groups) {
+    const chosen = [];
+    const kept = [];
+    for (const entry of rows) {
+      if (!pending.delete(inventoryDuplicateSelectionKey(entry))) {
+        kept.push(entry);
+        continue;
+      }
+      const match2 = resolve(entry);
+      if (match2.reason) return { status: 409, message: `SKU ${sku}: ${match2.reason} B\u1ECF ch\u1ECDn d\xF2ng n\xE0y v\xE0 th\u1EED l\u1EA1i.` };
+      if (match2.parent) {
+        const ids = childDeletes.get(match2.parent) ?? /* @__PURE__ */ new Set();
+        ids.add(entry.id);
+        childDeletes.set(match2.parent, ids);
+      } else rootDeletes.add(match2.row);
+      chosen.push({ ...describe(entry), mappingRisk: match2.mappingRisk });
+    }
+    if (!chosen.length) continue;
+    if (!kept.length) return { status: 409, message: `SKU ${sku}: ph\u1EA3i gi\u1EEF l\u1EA1i \xEDt nh\u1EA5t m\u1ED9t d\xF2ng.` };
+    review.push({ sku, chosen, kept: kept.map(describe) });
+  }
+  if (pending.size) return { status: 409, message: "C\xF3 d\xF2ng \u0111\xE3 ch\u1ECDn kh\xF4ng c\xF2n n\u1EB1m trong nh\xF3m SKU tr\xF9ng. H\xE3y t\u1EA3i l\u1EA1i danh s\xE1ch." };
+  const originals = [];
+  const next = [];
+  for (const [index, product] of products.entries()) {
+    const children = childDeletes.get(product);
+    if (!children && !rootDeletes.has(product)) {
+      next.push(product);
+      continue;
+    }
+    originals.push({ index, product });
+    if (!children) continue;
+    const updated = { ...product };
+    for (const field of ["children", "children_models"]) {
+      if (Array.isArray(product[field])) updated[field] = product[field].filter((child) => !children.has(rowId(child)));
+    }
+    const remaining = childLists(updated).find((list) => list.length);
+    if (!remaining) return { status: 409, message: `S\u1EA3n ph\u1EA9m ${rowId(product)} ph\u1EA3i gi\u1EEF l\u1EA1i \xEDt nh\u1EA5t m\u1ED9t ph\xE2n lo\u1EA1i.` };
+    updated.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
+    next.push(updated);
+  }
+  return { status: 200, next, originals, review };
+}
 function planInventoryRowDelete(products, target) {
   let match2;
   for (const product2 of products) {
@@ -79333,6 +79439,56 @@ async function cleanupBulkInventoryOnDisk(revision, lookupPosIds) {
     productsCache = null;
     return { status: 200, ...result, deletedCount: removed.length, batchId };
   }));
+  writeChain2 = run.then(() => void 0, () => void 0);
+  return run;
+}
+async function cleanupInventorySelectionOnDisk(targets, revision, actor, lookupPosIds) {
+  const file = getProductsDiskPath();
+  const dir = import_path2.default.dirname(file);
+  const snapshot = () => {
+    if (import_fs2.default.existsSync(import_path2.default.join(dir, ".import-batch-journal.json"))) throw new Error("inventory_cleanup_pending_journal");
+    const rows = readCleanupArray(file, true);
+    const listings = readCleanupArray(getChannelListingsDiskPath(), true).concat(readCleanupArray(import_path2.default.join(dir, "product_listings.json"), true));
+    const linkedIds = /* @__PURE__ */ new Set();
+    for (const listing of listings) {
+      for (const id of [listing.linkedProductId, listing.linkedProduct?.id]) {
+        if (id != null) linkedIds.add(String(id).trim());
+      }
+    }
+    const hash2 = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([actor, targets, rows, listings])).digest("hex");
+    return { rows, linkedIds, hash: hash2 };
+  };
+  const before = snapshot();
+  const candidates = targets ?? planInventoryDuplicateSelection(before.rows, null, /* @__PURE__ */ new Set(), before.linkedIds).targets;
+  if (!candidates) return { status: 422 };
+  const ids = new Set(candidates.flatMap(({ id, parentId }) => parentId ? [id, parentId] : [id]));
+  const posIds = ids.size ? await lookupPosIds([...ids]) : /* @__PURE__ */ new Set();
+  const reviewedHash = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([before.hash, [...posIds].sort()])).digest("hex");
+  if (revision && revision !== reviewedHash) return { status: 409 };
+  const check = () => {
+    const current = snapshot();
+    if (current.hash !== before.hash) return { status: 409 };
+    const plan = planInventoryDuplicateSelection(current.rows, targets, posIds, current.linkedIds);
+    if (plan.status !== 200) return { status: plan.status, message: plan.message };
+    if (!targets) return { status: 200, targets: plan.targets?.filter(({ id }) => ids.has(id)) ?? [] };
+    if (!revision) return { status: 200, revision: reviewedHash, review: plan.review };
+    if (!plan.next || !plan.originals || !plan.review) throw new Error("inventory_cleanup_invalid_plan");
+    const batchId = (0, import_node_crypto3.randomUUID)();
+    const backupDir = import_path2.default.join(dir, "inventory-cleanup-backups");
+    import_fs2.default.mkdirSync(backupDir, { recursive: true });
+    import_fs2.default.writeFileSync(
+      import_path2.default.join(backupDir, `${batchId}.json`),
+      JSON.stringify({ revision, actor, targets, originals: plan.originals }),
+      { flag: "wx", mode: 384, flush: true }
+    );
+    const temp = `${file}.cleanup-${batchId}.tmp`;
+    import_fs2.default.writeFileSync(temp, JSON.stringify(plan.next), { flag: "wx", flush: true });
+    import_fs2.default.renameSync(temp, file);
+    productsCache = null;
+    return { status: 200, batchId, deletedCount: targets.length };
+  };
+  if (!revision) return check();
+  const run = writeChain2.then(() => withImportBatchFileLock(dir, check));
   writeChain2 = run.then(() => void 0, () => void 0);
   return run;
 }
@@ -133681,6 +133837,32 @@ async function cleanupInventorySkuDuplicatesBulk(req, res) {
     return res.status(503).json({ message: "Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 d\u1ECDn to\xE0n kho. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c tr\u01B0\u1EDBc khi th\u1EED l\u1EA1i." });
   }
 }
+async function cleanupInventorySkuSelection(req, res) {
+  res.set("Cache-Control", "no-store");
+  const actor = req.user?.username;
+  if (req.user?.role !== "admin" || typeof actor !== "string" || !actor) {
+    return res.status(403).json({ message: "Ch\u1EC9 qu\u1EA3n tr\u1ECB vi\xEAn \u0111\u01B0\u1EE3c x\xF3a theo l\u1EF1a ch\u1ECDn." });
+  }
+  if (!deps11.isProductsDiskMode()) return res.status(409).json({ message: "X\xF3a theo l\u1EF1a ch\u1ECDn ch\u1EC9 h\u1ED7 tr\u1EE3 Kho g\u1ED1c l\u01B0u t\u1EC7p." });
+  const { action, targets, revision } = req.body ?? {};
+  const validText = (value) => typeof value === "string" && value.trim() && value.length <= 256;
+  if (!["suggest", "preview", "apply"].includes(action) || action !== "suggest" && (!Array.isArray(targets) || !targets.length || targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT || targets.some((row) => !validText(row?.id) || !validText(row?.sku) || row.parentId !== null && !validText(row.parentId))) || action === "apply" && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
+    return res.status(400).json({ message: "Danh s\xE1ch d\xF2ng ch\u1ECDn ho\u1EB7c m\xE3 xem tr\u01B0\u1EDBc kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
+  const canApply = deps11.isBulkInventoryCleanupEnabled();
+  if (action === "apply" && !canApply) return res.status(409).json({ message: "Ch\u1EC9 \u0111\u01B0\u1EE3c x\xF3a khi \u0111\xE3 d\u1EEBng c\xE1c lu\u1ED3ng ghi Kho g\u1ED1c v\xE0 POS, v\xE0 b\u1EADt ch\u1EBF \u0111\u1ED9 b\u1EA3o tr\xEC." });
+  try {
+    const selection = action === "suggest" ? null : targets.map(({ id, parentId, sku }) => ({ id: id.trim(), parentId: parentId?.trim() ?? null, sku: sku.trim() }));
+    const { status, ...result } = await deps11.cleanupInventorySelectionOnDisk(selection, action === "apply" ? revision : null, actor);
+    if (status === 409) return res.status(409).json({ message: result.message ?? "D\u1EEF li\u1EC7u \u0111\xE3 thay \u0111\u1ED5i. H\xE3y xem tr\u01B0\u1EDBc l\u1EA1i." });
+    if (status === 422) return res.status(422).json({ message: "V\u01B0\u1EE3t gi\u1EDBi h\u1EA1n an to\xE0n. Kh\xF4ng x\xF3a d\xF2ng n\xE0o." });
+    if (status !== 200) throw new Error("inventory_cleanup_selection_unconfirmed");
+    return res.json({ success: true, canApply, ...result });
+  } catch (err) {
+    console.error("[Products] Selected SKU cleanup failed", { code: err?.code });
+    return res.status(503).json({ message: "Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c tr\u01B0\u1EDBc khi th\u1EED l\u1EA1i." });
+  }
+}
 async function deleteProduct(req, res) {
   const id = String(req.params.id ?? "").trim();
   const { parentId, expectedSku, removesParent, variantCount } = req.body ?? {};
@@ -134406,6 +134588,7 @@ router18.get("/search", searchProducts);
 router18.get("/duplicates", listInventorySkuDuplicates);
 router18.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
 router18.post("/duplicates/cleanup-bulk", cleanupInventorySkuDuplicatesBulk);
+router18.post("/duplicates/selection", cleanupInventorySkuSelection);
 router18.get("/sku-duplicates", listInventorySkuDuplicates);
 router18.post("/sync-shopee", handleProductSyncShopee);
 router18.post("/update-price", updateProductPrice);
@@ -162156,6 +162339,7 @@ async function startServer() {
     mutateInventoryRowInStore,
     mutateInventorySkuDuplicatesInStore,
     cleanupBulkInventoryOnDisk: (revision) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds),
+    cleanupInventorySelectionOnDisk: (targets, revision, actor) => cleanupInventorySelectionOnDisk(targets, revision, actor, loadInventoryCleanupPosIds),
     isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",
     loadProductsPageFromStore,
     loadProductsByIdsFromStore,

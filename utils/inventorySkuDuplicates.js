@@ -179,6 +179,116 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
   return { targets, totalGroups: groups.length, remainingGroups, blocked };
 }
 
+export const inventoryDuplicateSelectionKey = ({ sku, id, parentId }) => JSON.stringify([skuKey(sku), parentId, id]);
+export const INVENTORY_DUPLICATE_SELECTION_LIMIT = 5_000;
+
+export function planInventoryDuplicateSelection(products, selection, posIds, linkedIds) {
+  const groups = findInventorySkuDuplicates(products);
+  if (!groups) return { status: 422 };
+  const roots = new Map();
+  const positions = new Map();
+  const add = (row, parent, field) => {
+    const id = rowId(row);
+    const hits = positions.get(id) ?? [];
+    hits.push({ row, parent, field });
+    positions.set(id, hits);
+  };
+  for (const root of products) {
+    const id = rowId(root);
+    roots.set(id, (roots.get(id) ?? 0) + 1);
+    add(root, null, null);
+    for (const field of ['children', 'children_models']) {
+      if (Array.isArray(root[field])) for (const child of root[field]) add(child, root, field);
+    }
+  }
+  const resolve = (entry) => {
+    const hits = positions.get(entry.id) ?? [];
+    const rootHits = hits.filter(({ parent }) => !parent);
+    const childHits = hits.filter(({ parent }) => parent);
+    const childOwner = childHits[0]?.parent;
+    const validChild = childOwner && roots.get(rowId(childOwner)) === 1 &&
+      childHits.every(({ parent, row }) => parent === childOwner && skuKey(row.sku) === skuKey(entry.sku)) &&
+      new Set(childHits.map(({ field }) => field)).size === childHits.length;
+    const model = /^shopee-item-(\d+)-model-\d+$/.exec(entry.id);
+    const sameModel = rootHits.length === 1 && validChild && model &&
+      rowId(childOwner) === `shopee-item-${model[1]}` && skuKey(rootHits[0].row.sku) === skuKey(entry.sku);
+    const match = entry.parentId === null
+      ? rootHits.length === 1 && (!childHits.length || sameModel) && rootHits[0]
+      : validChild && rowId(childOwner) === entry.parentId && !rootHits.length && childHits[0];
+    if (!match || skuKey(match.row.sku) !== skuKey(entry.sku)) return { reason: 'Không xác định được duy nhất dòng cần xóa.' };
+    if (entry.variantCount || (!match.parent && ['models', 'variations'].some((field) => match.row[field]?.length))) {
+      return { reason: 'Dòng này là sản phẩm cha có phân loại.' };
+    }
+    if (posIds.has(entry.id) || (entry.parentId && posIds.has(entry.parentId)) ||
+        (match.parent ? childHits : [match]).some(({ row }) => Object.keys(row).some((key) =>
+          /reserv|allocat/i.test(key) && Boolean(row[key])))) return { reason: 'Có tham chiếu hoặc giữ chỗ POS.' };
+    return { ...match, mappingRisk: linkedIds.has(entry.id) && !sameModel };
+  };
+  if (!selection) {
+    const targets = [];
+    for (const { rows } of groups) {
+      const candidates = rows.map((row) => ({ row, match: resolve(row) }));
+      // Chỉ đề xuất xóa root; người dùng có thể chọn biến thể khi đã xem tác động.
+      const keepers = candidates.filter(({ row, match }) => row.parentId !== null || match.reason || match.mappingRisk);
+      const keeper = keepers.length === 1 ? keepers[0] : keepers.length === 0 ? candidates[0] : null;
+      if (!keeper) continue;
+      for (const candidate of candidates) {
+        if (candidate !== keeper && candidate.row.parentId === null && !candidate.match.reason) {
+          const { id, parentId, sku } = candidate.row;
+          targets.push({ id, parentId, sku });
+        }
+      }
+    }
+    return targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT ? { status: 422 } : { status: 200, targets };
+  }
+  const pending = new Set(selection.map(inventoryDuplicateSelectionKey));
+  if (pending.size !== selection.length) return { status: 409, message: 'Danh sách chứa dòng chọn lặp.' };
+  const rootDeletes = new Set();
+  const childDeletes = new Map();
+  const review = [];
+  const describe = (entry) => {
+    const hits = positions.get(entry.id) ?? [];
+    const row = hits.find(({ parent, row }) => (parent ? rowId(parent) : null) === entry.parentId && skuKey(row.sku) === skuKey(entry.sku))?.row;
+    return { ...entry, stock: row?.stock, sellingPrice: row?.sellingPrice, importPrice: row?.importPrice };
+  };
+  for (const { sku, rows } of groups) {
+    const chosen = [];
+    const kept = [];
+    for (const entry of rows) {
+      if (!pending.delete(inventoryDuplicateSelectionKey(entry))) { kept.push(entry); continue; }
+      const match = resolve(entry);
+      if (match.reason) return { status: 409, message: `SKU ${sku}: ${match.reason} Bỏ chọn dòng này và thử lại.` };
+      if (match.parent) {
+        const ids = childDeletes.get(match.parent) ?? new Set();
+        ids.add(entry.id);
+        childDeletes.set(match.parent, ids);
+      } else rootDeletes.add(match.row);
+      chosen.push({ ...describe(entry), mappingRisk: match.mappingRisk });
+    }
+    if (!chosen.length) continue;
+    if (!kept.length) return { status: 409, message: `SKU ${sku}: phải giữ lại ít nhất một dòng.` };
+    review.push({ sku, chosen, kept: kept.map(describe) });
+  }
+  if (pending.size) return { status: 409, message: 'Có dòng đã chọn không còn nằm trong nhóm SKU trùng. Hãy tải lại danh sách.' };
+  const originals = [];
+  const next = [];
+  for (const [index, product] of products.entries()) {
+    const children = childDeletes.get(product);
+    if (!children && !rootDeletes.has(product)) { next.push(product); continue; }
+    originals.push({ index, product });
+    if (!children) continue;
+    const updated = { ...product };
+    for (const field of ['children', 'children_models']) {
+      if (Array.isArray(product[field])) updated[field] = product[field].filter((child) => !children.has(rowId(child)));
+    }
+    const remaining = childLists(updated).find((list) => list.length);
+    if (!remaining) return { status: 409, message: `Sản phẩm ${rowId(product)} phải giữ lại ít nhất một phân loại.` };
+    updated.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
+    next.push(updated);
+  }
+  return { status: 200, next, originals, review };
+}
+
 export function planInventoryRowDelete(products, target) {
   let match;
   for (const product of products) {
