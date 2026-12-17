@@ -291,6 +291,22 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   assert.equal(planInventoryRowDelete([mixed, second], { id: 'a', parentId: 'mixed', removesParent: false }).status, 200);
 });
 
+test('Dọn toàn Kho gốc xử lý 1.000 nhóm và giữ bản ghi được bảo vệ', async () => {
+  const { planBulkInventorySkuCleanup } = await import('../utils/inventorySkuDuplicates.js');
+  const rows = Array.from({ length: 1000 }, (_, i) => [
+    { id: `keep-${i}`, sku: ` SKU-${i} `, title: 'Sản phẩm', stock: i === 1 ? 4 : 0 },
+    { id: `extra-${i}`, sku: `sku-${i}`, title: i === 2 ? 'Tên khác' : 'Sản phẩm', stock: 0 },
+  ]).flat();
+  rows.push({ id: 'parent', children: [{ id: 'extra-3', sku: 'VARIANT' }] });
+  const result = planBulkInventorySkuCleanup(rows, new Set(['extra-0', 'keep-0']));
+  assert.equal(result.totalGroups, 1000);
+  assert.equal(result.targets.length, 997);
+  assert.equal(result.remainingGroups, 3);
+  assert.ok(result.targets.includes('extra-1'));
+  assert.ok(result.targets.includes('extra-999'));
+  for (const id of ['extra-0', 'extra-2', 'extra-3', 'keep-1']) assert.ok(!result.targets.includes(id));
+});
+
 test('Kho gốc phân trang hơn 2.000 kết quả, kể cả một SKU kéo dài nhiều trang', async () => {
   const { findInventorySkuDuplicates, paginateInventorySkuDuplicates } = await import('../utils/inventorySkuDuplicates.js');
   const records = Array.from({ length: 2002 }, (_, i) => ({ id: `row-${i}`, sku: i < 2000 ? 'SKU-A' : 'SKU-B' }));

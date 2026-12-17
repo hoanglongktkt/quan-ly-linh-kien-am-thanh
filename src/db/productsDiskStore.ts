@@ -4,6 +4,9 @@
  */
 import fs from "fs";
 import path from "path";
+import { createHash, randomUUID } from "node:crypto";
+import { planBulkInventorySkuCleanup } from "../../utils/inventorySkuDuplicates.js";
+import { getChannelListingsDiskPath } from "./channelListingsDiskStore.ts";
 import { commitImportBatchFiles, commitPosStockEditFiles, recoverImportBatchFiles, withImportBatchFileLock } from "../../utils/importBatchFiles.js";
 import { applyPosStockEdit, planPosStockEdit } from "../../modules/orders/posOrderEdit.ts";
 import {
@@ -172,6 +175,80 @@ export function mutateInventorySkuDuplicatesOnDisk(
     const remaining = new Set(readProductsFromDisk().map((product) => String(product?.id || "").trim()));
     if (deleted.some((id) => remaining.has(id))) return { status: 503, deleted: [], skipped: 0 };
     return { status: 200, deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
+  }));
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function readCleanupArray(file: string, optional = false): any[] {
+  try {
+    const rows = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+      throw new Error("inventory_cleanup_invalid_snapshot");
+    }
+    return rows;
+  } catch (error) {
+    if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function cleanupBulkInventoryOnDisk(
+  revision: string | null,
+  lookupPosIds: (ids: string[]) => Promise<Set<string>>,
+) {
+  const file = getProductsDiskPath();
+  const dir = path.dirname(file);
+  const snapshot = (protectedPosIds: Set<string>) => {
+    // Xem trước chỉ đọc, không kích hoạt phục hồi journal.
+    if (fs.existsSync(path.join(dir, ".import-batch-journal.json"))) throw new Error("inventory_cleanup_pending_journal");
+    const rows = readCleanupArray(file, true);
+    const listings = readCleanupArray(getChannelListingsDiskPath(), true)
+      .concat(readCleanupArray(path.join(dir, "product_listings.json"), true));
+    const protectedIds = new Set(protectedPosIds);
+    for (const listing of listings) {
+      for (const id of [listing.linkedProductId, listing.linkedProduct?.id]) {
+        if (id != null) protectedIds.add(String(id).trim());
+      }
+    }
+    const plan = planBulkInventorySkuCleanup(rows, protectedIds);
+    if (!plan) return null;
+    const hash = createHash("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
+    return { rows, plan, hash };
+  };
+
+  const initial = snapshot(new Set());
+  if (!initial) return { status: 422 };
+  // Một bản được POS bảo vệ có thể trở thành bản giữ; tra cả các ứng viên trong nhóm.
+  const posIds = initial.plan.targets.length
+    ? await lookupPosIds(initial.rows.map((row) => String(row.id ?? "").trim()).filter(Boolean))
+    : new Set<string>();
+  const current = snapshot(posIds);
+  if (!current) return { status: 422 };
+  if (initial.hash !== snapshot(new Set())?.hash) return { status: 409 };
+  const result = { revision: current.hash, totalGroups: current.plan.totalGroups,
+    remainingGroups: current.plan.remainingGroups, deleteCount: current.plan.targets.length };
+  if (!revision) return { status: 200, ...result };
+  if (revision !== current.hash) return { status: 409 };
+  if (!result.deleteCount) return { status: 200, ...result, deletedCount: 0 };
+
+  const run = writeChain.then(() => withImportBatchFileLock(dir, () => {
+    const fresh = snapshot(posIds);
+    if (!fresh || fresh.hash !== revision) return { status: 409 };
+    const ids = new Set(fresh.plan.targets);
+    const removed = fresh.rows.flatMap((row, index) => ids.has(String(row.id).trim()) ? [{ row, index }] : []);
+    if (removed.length !== ids.size) return { status: 409 };
+    const batchId = randomUUID();
+    const backupDir = path.join(dir, "inventory-cleanup-backups");
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, `${batchId}.json`), JSON.stringify({ revision, removed }),
+      { flag: "wx", mode: 0o600, flush: true });
+    const temp = `${file}.cleanup-${batchId}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(fresh.rows.filter((row) => !ids.has(String(row.id).trim()))),
+      { flag: "wx", flush: true });
+    fs.renameSync(temp, file);
+    productsCache = null;
+    return { status: 200, ...result, deletedCount: removed.length, batchId };
   }));
   writeChain = run.then(() => undefined, () => undefined);
   return run;

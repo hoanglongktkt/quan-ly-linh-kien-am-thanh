@@ -3,6 +3,7 @@ import {
   listProducts,
   listInventorySkuDuplicates,
   cleanupInventorySkuDuplicates,
+  cleanupInventorySkuDuplicatesBulk,
   searchProducts,
   handleProductSyncShopee,
   updateProductPrice,
@@ -29,6 +30,7 @@ router.get("/search", searchProducts);
 // Tên chuẩn mà frontend Kho gốc sử dụng; giữ alias cũ để tương thích ngược.
 router.get("/duplicates", listInventorySkuDuplicates);
 router.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
+router.post("/duplicates/cleanup-bulk", cleanupInventorySkuDuplicatesBulk);
 router.get("/sku-duplicates", listInventorySkuDuplicates);
 router.post("/sync-shopee", handleProductSyncShopee);
 router.post("/update-price", updateProductPrice);

@@ -93,6 +93,46 @@ export function planInventorySkuDuplicateCleanup(products, requestedSku) {
   return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
 
+export function planBulkInventorySkuCleanup(products, protectedIds) {
+  const groups = findInventorySkuDuplicates(products);
+  if (!groups) return null;
+  const counts = new Map();
+  const roots = new Map();
+  const count = (row) => counts.set(rowId(row), (counts.get(rowId(row)) ?? 0) + 1);
+  for (const product of products) {
+    count(product);
+    roots.set(rowId(product), product);
+    for (const list of childLists(product)) for (const child of list) count(child);
+  }
+  const targets = [];
+  let remainingGroups = 0;
+  // Chỉ coi các bản giống nhau về nghiệp vụ là bản dư; giữ nguyên mọi trường khác.
+  const signature = (product) => JSON.stringify(Object.keys(product).sort()
+    .filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key))
+    .map((key) => [key, product[key]]));
+  for (const { rows } of groups) {
+    const eligible = ({ id, parentId, variantCount }) => {
+      const product = roots.get(id);
+      return parentId === null && variantCount === 0 && counts.get(id) === 1 &&
+        !protectedIds.has(id) && product.stock === 0 && (product.total_stock == null || product.total_stock === 0) &&
+        !Object.keys(product).some((key) => /shopee|tiktok|woo|channel|reserv|allocat|mapping|linked/i.test(key) &&
+          (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
+    };
+    const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
+    const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
+    const before = targets.length;
+    if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
+      // So sánh riêng tồn để có thể giữ bản có tồn và bỏ bản tương đương tồn 0.
+      const key = signature({ ...rootKeeper, stock: 0 });
+      for (const row of rows) {
+        if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
+      }
+    }
+    if (rows.length - (targets.length - before) > 1) remainingGroups++;
+  }
+  return { targets, totalGroups: groups.length, remainingGroups };
+}
+
 export function planInventoryRowDelete(products, target) {
   let match;
   for (const product of products) {

@@ -1581,6 +1581,29 @@ export async function cleanupInventorySkuDuplicates(req, res) {
   }
 }
 
+export async function cleanupInventorySkuDuplicatesBulk(req, res) {
+  res.set("Cache-Control", "no-store");
+  if (req.user?.role !== "admin") return res.status(403).json({ message: "Chỉ quản trị viên được dọn SKU toàn kho." });
+  if (!deps.isProductsDiskMode()) return res.status(409).json({ message: "Dọn toàn kho chưa hỗ trợ Kho gốc lưu trên MongoDB." });
+  const revision = req.body?.revision;
+  if (revision !== undefined && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
+    return res.status(400).json({ message: "Mã xem trước không hợp lệ." });
+  }
+  if (revision && !deps.isBulkInventoryCleanupEnabled()) {
+    return res.status(409).json({ message: "Chỉ được xóa trong cửa sổ bảo trì Kho gốc." });
+  }
+  try {
+    const { status, ...summary } = await deps.cleanupBulkInventoryOnDisk(revision ?? null);
+    if (status === 422) return res.status(422).json({ message: "Vượt giới hạn quét an toàn. Không xóa bản ghi nào." });
+    if (status === 409) return res.status(409).json({ message: "Dữ liệu kho đã thay đổi. Hãy xem trước lại." });
+    if (status !== 200) throw new Error("inventory_cleanup_unconfirmed");
+    return res.json({ success: true, canApply: deps.isBulkInventoryCleanupEnabled(), ...summary });
+  } catch (err) {
+    console.error("[Products] Bulk duplicate cleanup failed", { code: err?.code });
+    return res.status(503).json({ message: "Không xác nhận được kết quả dọn toàn kho. Hãy tải lại Kho gốc trước khi thử lại." });
+  }
+}
+
 /** DELETE /api/products/:id */
 export async function deleteProduct(req, res) {
   const id = String(req.params.id ?? "").trim();

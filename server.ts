@@ -1,7 +1,7 @@
 import { hasShipmentWaybill, markShipmentReview, reconcileShipmentReview } from './modules/orders/shipmentReview.ts';
 import { readShopeePushData, extractShopeeWebhookRawStatus } from "./modules/webhooks/pushData.ts";
 import express from "express";
-import { withProductsDiskImportBatch } from "./src/db/productsDiskStore.ts";
+import { cleanupBulkInventoryOnDisk, withProductsDiskImportBatch } from "./src/db/productsDiskStore.ts";
 import operationsRoutes, { startDefaultOperationsHealthMonitor } from "./routes/operationsRoutes.js";
 import { observeWebhookStage } from "./modules/operations/telemetry.js";
 import { yieldSyncIfWebhookWaiting, isSyncControlError } from "./modules/shopee-sync/syncYield.js";
@@ -579,6 +579,7 @@ import {
   getDashboardStatsFromStore,
   getLowStockProductsFromStore,
   invalidateTabCountCache,
+  loadInventoryCleanupPosIds,
   type LocalInventoryCache,
 } from "./src/db/mongoStore.ts";
 import { emitNewOrder, getOrderRealtimeStats } from "./services/orderRealtime.js";
@@ -23237,6 +23238,8 @@ async function startServer() {
     loadInventorySkuScanRows,
     mutateInventoryRowInStore,
     mutateInventorySkuDuplicatesInStore,
+    cleanupBulkInventoryOnDisk: (revision: string | null) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds),
+    isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",
     loadProductsPageFromStore,
     loadProductsByIdsFromStore,
     searchProductsFromStore,

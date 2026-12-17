@@ -220,6 +220,7 @@ export default function ProductList({
   const [duplicateLoading, setDuplicateLoading] = useState(false);
   const [duplicateCleanupSku, setDuplicateCleanupSku] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState('');
+  const [bulkCleanupBusy, setBulkCleanupBusy] = useState(false);
   const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -255,6 +256,48 @@ export default function ProductList({
       setDuplicateError(err instanceof Error ? err.message : 'Không thể tải danh sách SKU trùng.');
     } finally {
       setDuplicateLoading(false);
+    }
+  };
+
+  const cleanupAllDuplicateSkus = async () => {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setBulkCleanupBusy(true);
+    setDuplicateError('');
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) throw new Error('Vui lòng đăng nhập lại để dọn SKU trùng.');
+      const request = async (revision?: string) => {
+        const res = await fetch('/api/products/duplicates/cleanup-bulk', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision }),
+        });
+        const data = await parseJsonResponse<{
+          success?: boolean; revision: string; canApply: boolean; message?: string;
+          totalGroups: number; remainingGroups: number; deleteCount: number; deletedCount?: number;
+        }>(res);
+        if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU trùng toàn kho.');
+        return data;
+      };
+      const preview = await request();
+      const summary = `Tìm thấy ${preview.totalGroups} nhóm SKU trùng. Có thể xóa ${preview.deleteCount} bản dư; dự kiến còn ${preview.remainingGroups} nhóm trùng cần xem lại.`;
+      if (!preview.deleteCount || !preview.canApply) {
+        alert(`${summary}${preview.deleteCount && !preview.canApply ? '\nChỉ được xóa trong cửa sổ bảo trì Kho gốc.' : ''}`);
+        return;
+      }
+      if (!confirm(`${summary}\nSẽ sao lưu các bản dư trước khi xóa. Dọn toàn Kho gốc?`)) return;
+      const result = await request(preview.revision);
+      alert(`Đã xóa ${result.deletedCount ?? 0} bản dư. Còn ${result.remainingGroups} nhóm SKU trùng cần xem lại.`);
+      await Promise.all([
+        loadDuplicateGroups(),
+        onRefreshProducts?.({ page: 1, append: false, forceRefresh: true }),
+      ]);
+    } catch (err) {
+      setDuplicateError(err instanceof Error ? err.message : 'Không thể dọn SKU trùng toàn kho.');
+    } finally {
+      deletingRef.current = false;
+      setBulkCleanupBusy(false);
     }
   };
 
@@ -1330,6 +1373,14 @@ export default function ProductList({
               >
                 <Filter className="w-3.5 h-3.5" />
                 <span>{duplicateLoading ? 'Đang quét SKU…' : duplicateGroups !== null ? 'Hủy lọc SKU trùng' : 'Lọc sản phẩm trùng SKU'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null}
+                onClick={() => void cleanupAllDuplicateSkus()}
+                className="px-4 py-2.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold rounded-xl flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <span>{bulkCleanupBusy ? 'Đang xử lý toàn kho…' : 'Dọn SKU trùng toàn kho'}</span>
               </button>
               <button
                 onClick={() => {

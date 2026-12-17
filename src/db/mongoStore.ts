@@ -3231,6 +3231,30 @@ export async function markPosOrderReadyForEdit(
   ));
 }
 
+export async function loadInventoryCleanupPosIds(ids: string[]): Promise<Set<string>> {
+  requireMongo();
+  const deadline = Date.now() + 12_000;
+  const candidates = new Set(ids);
+  const protectedIds = new Set<string>();
+  const orders = await posOrdersCollection().find({
+    $or: [{ source: "pos" }, { "data.source": "pos" }, { "data.is_quick_order": true }, { pos_pending_edit: { $exists: true } }],
+  }, {
+    projection: { "data.items.productId": 1, "data.pos_stock_allocations": 1, pos_pending_edit: 1 },
+    limit: 30_001,
+    maxTimeMS: 10_000,
+  }).toArray();
+  if (orders.length > 30_000 || Date.now() > deadline || orders.some((order) => order.pos_pending_edit)) {
+    throw new Error("inventory_cleanup_pos_unavailable");
+  }
+  for (const order of orders) {
+    for (const id of [...(order.data?.items ?? []).map((item: { productId?: string }) => item.productId),
+      ...Object.keys(order.data?.pos_stock_allocations ?? {})]) {
+      if (typeof id === "string" && candidates.has(id.trim())) protectedIds.add(id.trim());
+    }
+  }
+  return protectedIds;
+}
+
 async function findPosOrderForEdit(key: string, session?: mongoose.ClientSession) {
   const doc = await posOrdersCollection().findOne({
     $and: [
