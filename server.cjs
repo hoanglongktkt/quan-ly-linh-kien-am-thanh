@@ -78657,7 +78657,7 @@ function planInventorySkuDuplicateCleanup(products, requestedSku) {
   const revision = (0, import_node_crypto.createHash)("sha256").update(JSON.stringify([rows, targets])).digest("hex");
   return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
-function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds) {
+function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds, scope2) {
   const groups = findInventorySkuDuplicates(products);
   if (!groups) return null;
   const counts = /* @__PURE__ */ new Map();
@@ -78699,10 +78699,12 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
   let remainingGroups = 0;
   const signature = (product) => JSON.stringify(Object.keys(product).sort().filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key)).map((key) => [key, product[key]]));
   for (const { rows } of groups) {
+    const scopedShopeeOnly = scope2 === "shopee-standalone-with-parent";
     const eligible = ({ id, parentId, variantCount }) => {
       const product = roots.get(id);
       return parentId === null && variantCount === 0 && counts.get(id) === 1 && !protectedIds.has(id) && product.stock === 0 && (product.total_stock == null || product.total_stock === 0) && !Object.keys(product).some((key) => /shopee|tiktok|woo|channel|reserv|allocat|mapping|linked/i.test(key) && (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
     };
+    if (scopedShopeeOnly && !rows.some((row) => checkShopeeRoot(row))) continue;
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
@@ -78712,7 +78714,7 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
       if (check === "redundant") targets.push(row.id);
       else if (check) reasons.add(check);
     }
-    if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
+    if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       const key = signature({ ...rootKeeper, stock: 0 });
       for (const row of rows) {
         if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
@@ -79381,7 +79383,7 @@ function readCleanupArray(file, optional = false) {
     throw error;
   }
 }
-async function cleanupBulkInventoryOnDisk(revision, lookupPosIds) {
+async function cleanupBulkInventoryOnDisk(revision, lookupPosIds, scope2) {
   const file = getProductsDiskPath();
   const dir = import_path2.default.dirname(file);
   const snapshot = (protectedPosIds) => {
@@ -79394,7 +79396,7 @@ async function cleanupBulkInventoryOnDisk(revision, lookupPosIds) {
         if (id != null) protectedIds.add(String(id).trim());
       }
     }
-    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds);
+    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds, scope2);
     if (!plan) return null;
     const hash2 = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
     return { rows, plan, hash: hash2 };
@@ -133820,6 +133822,10 @@ async function cleanupInventorySkuDuplicatesBulk(req, res) {
   if (req.user?.role !== "admin") return res.status(403).json({ message: "Ch\u1EC9 qu\u1EA3n tr\u1ECB vi\xEAn \u0111\u01B0\u1EE3c d\u1ECDn SKU to\xE0n kho." });
   if (!deps11.isProductsDiskMode()) return res.status(409).json({ message: "D\u1ECDn to\xE0n kho ch\u01B0a h\u1ED7 tr\u1EE3 Kho g\u1ED1c l\u01B0u tr\xEAn MongoDB." });
   const revision = req.body?.revision;
+  const scope2 = req.body?.scope;
+  if (scope2 !== void 0 && scope2 !== "shopee-standalone-with-parent") {
+    return res.status(400).json({ message: "Ph\u1EA1m vi d\u1ECDn SKU kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
   if (revision !== void 0 && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
     return res.status(400).json({ message: "M\xE3 xem tr\u01B0\u1EDBc kh\xF4ng h\u1EE3p l\u1EC7." });
   }
@@ -133827,7 +133833,7 @@ async function cleanupInventorySkuDuplicatesBulk(req, res) {
     return res.status(409).json({ message: "Ch\u1EC9 \u0111\u01B0\u1EE3c x\xF3a trong c\u1EEDa s\u1ED5 b\u1EA3o tr\xEC Kho g\u1ED1c." });
   }
   try {
-    const { status, ...summary } = await deps11.cleanupBulkInventoryOnDisk(revision ?? null);
+    const { status, ...summary } = await deps11.cleanupBulkInventoryOnDisk(revision ?? null, scope2);
     if (status === 422) return res.status(422).json({ message: "V\u01B0\u1EE3t gi\u1EDBi h\u1EA1n qu\xE9t an to\xE0n. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o." });
     if (status === 409) return res.status(409).json({ message: "D\u1EEF li\u1EC7u kho \u0111\xE3 thay \u0111\u1ED5i. H\xE3y xem tr\u01B0\u1EDBc l\u1EA1i." });
     if (status !== 200) throw new Error("inventory_cleanup_unconfirmed");
@@ -162337,7 +162343,7 @@ async function startServer() {
     loadInventorySkuScanRows,
     mutateInventoryRowInStore,
     mutateInventorySkuDuplicatesInStore,
-    cleanupBulkInventoryOnDisk: (revision) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds),
+    cleanupBulkInventoryOnDisk: (revision, scope2) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds, scope2),
     cleanupInventorySelectionOnDisk: (targets, revision, actor) => cleanupInventorySelectionOnDisk(targets, revision, actor, loadInventoryCleanupPosIds),
     isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",
     loadProductsPageFromStore,

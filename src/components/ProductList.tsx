@@ -113,6 +113,15 @@ type DuplicateReviewRow = DuplicateSelection & { title: string; modelName: strin
 type DuplicateReview = { sku: string; chosen: DuplicateReviewRow[]; kept: DuplicateReviewRow[] };
 const duplicateSelectionKey = ({ id, parentId, sku }: DuplicateSelection) => JSON.stringify([parentId, id, sku.trim().replace(/\s+/g, ' ').toLowerCase()]);
 
+type BulkCleanupSummary = {
+  revision: string;
+  canApply: boolean;
+  totalGroups: number;
+  remainingGroups: number;
+  deleteCount: number;
+  blocked: Record<string, number>;
+};
+
 type InventorySkuGroup = {
   sku: string;
   totalRows?: number;
@@ -226,6 +235,8 @@ export default function ProductList({
   const [duplicateCleanupSku, setDuplicateCleanupSku] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState('');
   const [bulkCleanupBusy, setBulkCleanupBusy] = useState(false);
+  const [bulkAutoCleanup, setBulkAutoCleanup] = useState<BulkCleanupSummary | null>(null);
+  const [bulkAutoCleanupState, setBulkAutoCleanupState] = useState<'idle' | 'previewing' | 'applying'>('idle');
   const [duplicateSelection, setDuplicateSelection] = useState(new Map<string, DuplicateSelection>());
   const [duplicateReview, setDuplicateReview] = useState<{ review: DuplicateReview[]; revision: string; canApply: boolean } | null>(null);
   const [duplicateReviewPage, setDuplicateReviewPage] = useState(0);
@@ -309,6 +320,39 @@ export default function ProductList({
     } finally {
       deletingRef.current = false;
       setBulkCleanupBusy(false);
+    }
+  };
+
+  const runBulkAutoCleanup = async (apply = false) => {
+    if (deletingRef.current || (apply && (!bulkAutoCleanup?.canApply || !bulkAutoCleanup.deleteCount))) return;
+    if (apply && !confirm(`Xóa ${bulkAutoCleanup.deleteCount} bản Shopee độc lập dư trong toàn kho? Bản trong sản phẩm cha sẽ được giữ lại.`)) return;
+    deletingRef.current = true;
+    setBulkCleanupBusy(true);
+    setBulkAutoCleanupState(apply ? 'applying' : 'previewing');
+    setDuplicateError('');
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) throw new Error('Vui lòng đăng nhập lại để dọn SKU trùng.');
+      const res = await fetch('/api/products/duplicates/cleanup-bulk', {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'shopee-standalone-with-parent', ...(apply ? { revision: bulkAutoCleanup?.revision } : {}) }),
+      });
+      const data = await parseJsonResponse<Partial<BulkCleanupSummary> & { success?: boolean; deletedCount?: number; batchId?: string; message?: string }>(res);
+      if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU toàn kho.');
+      if (apply) {
+        setBulkAutoCleanup(null);
+        setDuplicateNotice(`Đã xóa ${data.deletedCount ?? 0} bản Shopee dư${data.batchId ? `. Mã bản sao lưu: ${data.batchId}.` : '.'}`);
+        await Promise.all([loadDuplicateGroups(), onRefreshProducts?.({ page: 1, append: false, forceRefresh: true })]);
+      } else if (data.revision) {
+        setBulkAutoCleanup(data as BulkCleanupSummary);
+        setDuplicateNotice(data.deleteCount ? `Có ${data.deleteCount} bản Shopee độc lập dư có thể dọn.` : 'Không có bản Shopee độc lập dư đủ điều kiện để dọn.');
+      }
+    } catch (err) {
+      setDuplicateError(err instanceof Error ? err.message : 'Không thể dọn SKU toàn kho.');
+    } finally {
+      deletingRef.current = false;
+      setBulkCleanupBusy(false);
+      setBulkAutoCleanupState('idle');
     }
   };
 
@@ -1454,6 +1498,14 @@ export default function ProductList({
               {duplicateNotice && <p role="status" className="text-sm text-emerald-800">{duplicateNotice}</p>}
               <fieldset disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="flex flex-wrap items-center gap-3 text-sm disabled:opacity-60">
                 <span>Đã chọn {duplicateSelection.size} dòng trên toàn kho</span>
+                <button type="button" className="rounded-lg bg-orange-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runBulkAutoCleanup()} disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null}>
+                  {bulkAutoCleanupState === 'previewing' ? 'Đang xem trước…' : 'Tự động dọn SKU toàn kho'}
+                </button>
+                {bulkAutoCleanup && bulkAutoCleanup.deleteCount > 0 && (
+                  <button type="button" className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runBulkAutoCleanup(true)} disabled={bulkCleanupBusy || !bulkAutoCleanup.canApply}>
+                    {bulkAutoCleanupState === 'applying' ? 'Đang dọn…' : `Xác nhận dọn ${bulkAutoCleanup.deleteCount} bản`}
+                  </button>
+                )}
                 <button type="button" className="rounded-lg border px-3 py-1" onClick={() => void runDuplicateSelection('suggest')}>Chọn đề xuất toàn kho</button>
                 <button type="button" disabled={!duplicateSelection.size} className="rounded-lg border px-3 py-1 disabled:opacity-50" onClick={() => { setDuplicateSelection(new Map()); setDuplicateReview(null); }}>Bỏ chọn tất cả</button>
                 <button type="button" disabled={!duplicateSelection.size} className="rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runDuplicateSelection('preview')}>Xem trước xóa {duplicateSelection.size} dòng</button>

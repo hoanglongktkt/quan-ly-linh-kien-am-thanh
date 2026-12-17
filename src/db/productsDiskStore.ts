@@ -196,6 +196,7 @@ function readCleanupArray(file: string, optional = false): any[] {
 export async function cleanupBulkInventoryOnDisk(
   revision: string | null,
   lookupPosIds: (ids: string[]) => Promise<Set<string>>,
+  scope?: string,
 ) {
   const file = getProductsDiskPath();
   const dir = path.dirname(file);
@@ -211,7 +212,7 @@ export async function cleanupBulkInventoryOnDisk(
         if (id != null) protectedIds.add(String(id).trim());
       }
     }
-    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds);
+    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds, scope);
     if (!plan) return null;
     const hash = createHash("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
     return { rows, plan, hash };

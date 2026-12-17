@@ -23238,7 +23238,7 @@ async function startServer() {
     loadInventorySkuScanRows,
     mutateInventoryRowInStore,
     mutateInventorySkuDuplicatesInStore,
-    cleanupBulkInventoryOnDisk: (revision: string | null) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds),
+    cleanupBulkInventoryOnDisk: (revision: string | null, scope?: string) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds, scope),
     cleanupInventorySelectionOnDisk: (targets: Parameters<typeof cleanupInventorySelectionOnDisk>[0], revision: string | null, actor: string) =>
       cleanupInventorySelectionOnDisk(targets, revision, actor, loadInventoryCleanupPosIds),
     isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",

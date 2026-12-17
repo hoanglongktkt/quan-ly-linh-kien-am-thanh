@@ -1586,6 +1586,10 @@ export async function cleanupInventorySkuDuplicatesBulk(req, res) {
   if (req.user?.role !== "admin") return res.status(403).json({ message: "Chỉ quản trị viên được dọn SKU toàn kho." });
   if (!deps.isProductsDiskMode()) return res.status(409).json({ message: "Dọn toàn kho chưa hỗ trợ Kho gốc lưu trên MongoDB." });
   const revision = req.body?.revision;
+  const scope = req.body?.scope;
+  if (scope !== undefined && scope !== 'shopee-standalone-with-parent') {
+    return res.status(400).json({ message: "Phạm vi dọn SKU không hợp lệ." });
+  }
   if (revision !== undefined && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
     return res.status(400).json({ message: "Mã xem trước không hợp lệ." });
   }
@@ -1593,7 +1597,7 @@ export async function cleanupInventorySkuDuplicatesBulk(req, res) {
     return res.status(409).json({ message: "Chỉ được xóa trong cửa sổ bảo trì Kho gốc." });
   }
   try {
-    const { status, ...summary } = await deps.cleanupBulkInventoryOnDisk(revision ?? null);
+    const { status, ...summary } = await deps.cleanupBulkInventoryOnDisk(revision ?? null, scope);
     if (status === 422) return res.status(422).json({ message: "Vượt giới hạn quét an toàn. Không xóa bản ghi nào." });
     if (status === 409) return res.status(409).json({ message: "Dữ liệu kho đã thay đổi. Hãy xem trước lại." });
     if (status !== 200) throw new Error("inventory_cleanup_unconfirmed");

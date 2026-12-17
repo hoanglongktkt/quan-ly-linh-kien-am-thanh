@@ -94,7 +94,7 @@ export function planInventorySkuDuplicateCleanup(products, requestedSku) {
   return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
 
-export function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds) {
+export function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds, scope) {
   const groups = findInventorySkuDuplicates(products);
   if (!groups) return null;
   const counts = new Map();
@@ -147,6 +147,7 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
     .filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key))
     .map((key) => [key, product[key]]));
   for (const { rows } of groups) {
+    const scopedShopeeOnly = scope === 'shopee-standalone-with-parent';
     const eligible = ({ id, parentId, variantCount }) => {
       const product = roots.get(id);
       return parentId === null && variantCount === 0 && counts.get(id) === 1 &&
@@ -154,6 +155,7 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
         !Object.keys(product).some((key) => /shopee|tiktok|woo|channel|reserv|allocat|mapping|linked/i.test(key) &&
           (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
     };
+    if (scopedShopeeOnly && !rows.some((row) => checkShopeeRoot(row))) continue;
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
@@ -163,7 +165,7 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
       if (check === 'redundant') targets.push(row.id);
       else if (check) reasons.add(check);
     }
-    if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
+    if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       // So sánh riêng tồn để có thể giữ bản có tồn và bỏ bản tương đương tồn 0.
       const key = signature({ ...rootKeeper, stock: 0 });
       for (const row of rows) {
