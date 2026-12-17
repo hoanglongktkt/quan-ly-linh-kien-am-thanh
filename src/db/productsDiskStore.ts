@@ -147,6 +147,36 @@ export async function withProductsDiskImportBatch<T>(
   return run;
 }
 
+export function mutateInventorySkuDuplicatesOnDisk(
+  plan: (rows: any[], requestedSku: string) => { revision?: string; targets?: Array<{ id: string }>; removed?: any[] } | null,
+  requestedSku: string,
+): Promise<{ status: number; deleted: string[]; skipped: number }> {
+  const run = writeChain.then(() => withImportBatchFileLock(path.dirname(getProductsDiskPath()), () => {
+    productsCache = null;
+    const rows = readProductsFromDisk();
+    const result = plan(rows, requestedSku);
+    if (!result) return { status: 422, deleted: [], skipped: 0 };
+    const targets = Array.isArray(result.targets) ? result.targets : [];
+    const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
+    if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
+    const deleted: string[] = [];
+    const next = rows.filter((product) => {
+      const id = String(product?.id || "").trim();
+      if (!ids.has(id)) return true;
+      deleted.push(id);
+      return false;
+    });
+    if (deleted.length !== ids.size) return { status: 409, deleted: [], skipped: 0 };
+    writeProductsToDiskSync(next);
+    productsCache = null;
+    const remaining = new Set(readProductsFromDisk().map((product) => String(product?.id || "").trim()));
+    if (deleted.some((id) => remaining.has(id))) return { status: 503, deleted: [], skipped: 0 };
+    return { status: 200, deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
+  }));
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 export function mutateInventoryRowOnDisk(plan: (rows: any[]) => { status: number; before?: any; next?: any }): Promise<number> {
   const run = writeChain.then(() => withImportBatchFileLock(path.dirname(getProductsDiskPath()), () => {
     productsCache = null;

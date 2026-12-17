@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 const rowId = (row) => String(row?.id ?? "").trim();
 
@@ -70,6 +72,25 @@ export function paginateInventorySkuDuplicates(groups, requestedPage, pageSize =
     offset += rows.length;
   }
   return { groups: pageGroups, totalGroups: groups.length, totalRows, page, totalPages };
+}
+
+export function planInventorySkuDuplicateCleanup(products, requestedSku) {
+  const groups = findInventorySkuDuplicates(products);
+  if (!groups) return null;
+  const group = groups.find(({ sku }) => sku === skuKey(requestedSku));
+  const rows = group?.rows ?? [];
+  const nested = rows.filter((row) => row.parentId !== null);
+  const candidates = rows.filter((row) => row.parentId === null && row.variantCount === 0);
+  const counts = new Map();
+  for (const product of products) counts.set(rowId(product), (counts.get(rowId(product)) ?? 0) + 1);
+  // Chỉ xóa dòng độc lập có định danh duy nhất; không tự xóa sản phẩm cha hay phân loại bên trong cha.
+  const targets = (nested.length ? candidates : candidates.slice(1))
+    .filter(({ id }) => counts.get(id) === 1).slice(0, 50);
+  const ids = new Set(targets.map(({ id }) => id));
+  const removed = products.filter((product) => ids.has(rowId(product)));
+  const keptCount = nested.length ? 1 : Number(candidates.length > 0);
+  const revision = createHash("sha256").update(JSON.stringify([rows, targets])).digest("hex");
+  return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
 }
 
 export function planInventoryRowDelete(products, target) {

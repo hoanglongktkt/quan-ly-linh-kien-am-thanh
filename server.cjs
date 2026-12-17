@@ -70406,7 +70406,7 @@ var require_websocket = __commonJS({
     var http4 = require("http");
     var net = require("net");
     var tls = require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash4 } = require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash5 } = require("crypto");
     var { Duplex, Readable: Readable3 } = require("stream");
     var { URL: URL2 } = require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -71074,7 +71074,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest2 = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest2 = createHash5("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -71443,7 +71443,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter2 = require("events");
     var http4 = require("http");
     var { Duplex } = require("stream");
-    var { createHash: createHash4 } = require("crypto");
+    var { createHash: createHash5 } = require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -71750,7 +71750,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest2 = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest2 = createHash5("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -78954,6 +78954,49 @@ async function withProductsDiskImportBatch(work) {
   writeChain = run.then(() => void 0, () => void 0);
   return run;
 }
+function mutateInventorySkuDuplicatesOnDisk(plan, requestedSku) {
+  const run = writeChain.then(() => withImportBatchFileLock(import_path.default.dirname(getProductsDiskPath()), () => {
+    productsCache = null;
+    const rows = readProductsFromDisk();
+    const result = plan(rows, requestedSku);
+    if (!result) return { status: 422, deleted: [], skipped: 0 };
+    const targets = Array.isArray(result.targets) ? result.targets : [];
+    const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
+    if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
+    const deleted = [];
+    const next = rows.filter((product) => {
+      const id = String(product?.id || "").trim();
+      if (!ids.has(id)) return true;
+      deleted.push(id);
+      return false;
+    });
+    if (deleted.length !== ids.size) return { status: 409, deleted: [], skipped: 0 };
+    writeProductsToDiskSync(next);
+    productsCache = null;
+    const remaining = new Set(readProductsFromDisk().map((product) => String(product?.id || "").trim()));
+    if (deleted.some((id) => remaining.has(id))) return { status: 503, deleted: [], skipped: 0 };
+    return { status: 200, deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
+  }));
+  writeChain = run.then(() => void 0, () => void 0);
+  return run;
+}
+function mutateInventoryRowOnDisk(plan) {
+  const run = writeChain.then(() => withImportBatchFileLock(import_path.default.dirname(getProductsDiskPath()), () => {
+    productsCache = null;
+    const rows = readProductsFromDisk();
+    const result = plan(rows);
+    if (result.status !== 200) return result.status;
+    const index = rows.indexOf(result.before);
+    if (index < 0) return 409;
+    const next = rows.slice();
+    next.splice(index, 1, ...result.next ? [result.next] : []);
+    writeProductsToDiskSync(next);
+    productsCache = null;
+    return plan(readProductsFromDisk()).status === 404 ? 200 : 503;
+  }));
+  writeChain = run.then(() => void 0, () => void 0);
+  return run;
+}
 async function upsertProductsToDisk(products) {
   const incoming = (Array.isArray(products) ? products : []).map(normalizeProduct).filter(Boolean);
   if (incoming.length === 0) return 0;
@@ -79039,15 +79082,6 @@ async function updateProductSkuOnDisk(productId, newSku) {
   if (!found) return { found: false, sku, target: null };
   await saveProductsToDisk(next);
   return { found: true, sku, target };
-}
-async function deleteProductsByIdsFromDisk(ids) {
-  const safe = new Set(ids.map((id) => String(id || "").trim()).filter(Boolean));
-  if (safe.size === 0) return 0;
-  const current = readProductsFromDisk();
-  const kept = current.filter((p) => !safe.has(String(p.id || "").trim()));
-  const deleted = current.length - kept.length;
-  if (deleted > 0) await saveProductsToDisk(kept);
-  return deleted;
 }
 function countProductsOnDisk() {
   return readProductsFromDisk().length;
@@ -86393,6 +86427,125 @@ function buildProcessedCancelAlertPatch(at = /* @__PURE__ */ new Date()) {
 var import_fs6 = __toESM(require("fs"), 1);
 var import_path7 = __toESM(require("path"), 1);
 
+// utils/inventorySkuDuplicates.js
+var import_node_crypto8 = require("node:crypto");
+var skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+var rowId = (row) => String(row?.id ?? "").trim();
+function childLists(row) {
+  return [row.children, row.children_models].filter(Array.isArray);
+}
+var DUPLICATE_SCAN_LIMIT = 3e4;
+function findInventorySkuDuplicates(products) {
+  const bySku = /* @__PURE__ */ new Map();
+  let scanned = 0;
+  const deadline = Date.now() + 2e3;
+  const add = (row, parent = null) => {
+    if (++scanned > 15e4 || Date.now() > deadline) return false;
+    const sku = skuKey(row?.sku);
+    const id = rowId(row);
+    if (!sku || !id) return true;
+    const bucket = bySku.get(sku) ?? [];
+    bucket.push({
+      id,
+      parentId: parent ? rowId(parent) : null,
+      sku: String(row.sku),
+      title: String(row.title || row.name || parent?.title || ""),
+      parentTitle: parent ? String(parent.title || parent.name || "") : null,
+      modelName: String(row.modelName || ""),
+      removesParent: parent ? childLists(parent).every((list) => !list.length || list.length === 1 && rowId(list[0]) === id) : false,
+      variantCount: parent ? 0 : Math.max(0, ...childLists(row).map((list) => list.length))
+    });
+    bySku.set(sku, bucket);
+    return true;
+  };
+  if (products.length > DUPLICATE_SCAN_LIMIT) return null;
+  for (const product of products) {
+    if (!add(product)) return null;
+    const mirrored = /* @__PURE__ */ new Set();
+    for (const [index, list] of childLists(product).entries()) {
+      for (const child of list) {
+        if (Date.now() > deadline) return null;
+        const key = JSON.stringify([rowId(child), skuKey(child?.sku)]);
+        if (index > 0 && mirrored.has(key)) continue;
+        if (!add(child, product)) return null;
+        if (index === 0) mirrored.add(key);
+      }
+    }
+  }
+  const groups = [];
+  for (const [sku, rows] of bySku) {
+    if (rows.length >= 2) groups.push({ sku, rows });
+  }
+  return groups;
+}
+function paginateInventorySkuDuplicates(groups, requestedPage, pageSize = 100) {
+  const totalRows = groups.reduce((total, group) => total + group.rows.length, 0);
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const start = (page - 1) * pageSize;
+  const end = start + pageSize;
+  let offset = 0;
+  const pageGroups = [];
+  for (const { sku, rows } of groups) {
+    if (offset >= end) break;
+    if (offset + rows.length > start) {
+      pageGroups.push({ sku, totalRows: rows.length, rows: rows.slice(Math.max(0, start - offset), end - offset) });
+    }
+    offset += rows.length;
+  }
+  return { groups: pageGroups, totalGroups: groups.length, totalRows, page, totalPages };
+}
+function planInventorySkuDuplicateCleanup(products, requestedSku) {
+  const groups = findInventorySkuDuplicates(products);
+  if (!groups) return null;
+  const group = groups.find(({ sku }) => sku === skuKey(requestedSku));
+  const rows = group?.rows ?? [];
+  const nested = rows.filter((row) => row.parentId !== null);
+  const candidates = rows.filter((row) => row.parentId === null && row.variantCount === 0);
+  const counts = /* @__PURE__ */ new Map();
+  for (const product of products) counts.set(rowId(product), (counts.get(rowId(product)) ?? 0) + 1);
+  const targets = (nested.length ? candidates : candidates.slice(1)).filter(({ id }) => counts.get(id) === 1).slice(0, 50);
+  const ids = new Set(targets.map(({ id }) => id));
+  const removed = products.filter((product) => ids.has(rowId(product)));
+  const keptCount = nested.length ? 1 : Number(candidates.length > 0);
+  const revision = (0, import_node_crypto8.createHash)("sha256").update(JSON.stringify([rows, targets])).digest("hex");
+  return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
+}
+function planInventoryRowDelete(products, target) {
+  let match2;
+  for (const product2 of products) {
+    const lists = childLists(product2);
+    const hits = lists.map((list) => list.filter((child2) => rowId(child2) === target.id));
+    const root2 = rowId(product2) === target.id;
+    const child = hits.find((list) => list.length)?.[0];
+    if (!root2 && !child) continue;
+    if (match2 || root2 && child || hits.some((list) => list.length > 1)) return { status: 409 };
+    if (child && hits.some((list) => list.some((copy) => skuKey(copy.sku) !== skuKey(child.sku)))) {
+      return { status: 409 };
+    }
+    match2 = { product: product2, row: root2 ? product2 : child, root: root2 };
+  }
+  if (!match2) return { status: 404 };
+  const { product, row, root } = match2;
+  if (target.parentId !== void 0 && target.parentId !== (root ? null : rowId(product))) return { status: 409 };
+  if (target.expectedSku !== void 0 && skuKey(row.sku) !== skuKey(target.expectedSku)) return { status: 409 };
+  let next = null;
+  if (!root) {
+    next = { ...product };
+    for (const field of ["children", "children_models"]) {
+      if (Array.isArray(next[field])) next[field] = next[field].filter((child) => rowId(child) !== target.id);
+    }
+    const remaining = childLists(next).find((list) => list.length);
+    if (!remaining) next = null;
+    else next.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
+  }
+  if (target.removesParent !== void 0 && target.removesParent !== (!root && next === null)) return { status: 409 };
+  if (target.variantCount !== void 0 && root && target.variantCount !== Math.max(0, ...childLists(product).map((list) => list.length))) {
+    return { status: 409 };
+  }
+  return { status: 200, before: product, next };
+}
+
 // src/db/channelListingsDiskStore.ts
 var import_fs5 = __toESM(require("fs"), 1);
 var import_path6 = __toESM(require("path"), 1);
@@ -87335,6 +87488,70 @@ var SKU_INDEX_SELECT = {
   "data.children_models.title": 1,
   "data.children_models.name": 1
 };
+async function loadInventorySkuScanRows(limit) {
+  if (isProductsDiskMode()) return readProductsFromDisk();
+  requireMongo();
+  const docs = await ProductModel.find({}).read("primary").select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 }).sort({ _id: 1 }).limit(limit + 1).maxTimeMS(5e3).lean();
+  if (docs.length > limit) throw Object.assign(new Error("inventory_scan_limit"), { code: "INVENTORY_SCAN_LIMIT" });
+  return docsToProducts(docs);
+}
+async function mutateInventorySkuDuplicatesInStore(requestedSku, plan) {
+  if (isProductsDiskMode()) return mutateInventorySkuDuplicatesOnDisk(plan, requestedSku);
+  requireMongo();
+  const docs = await ProductModel.find({}).read("primary").select(SKU_INDEX_SELECT).sort({ _id: 1 }).limit(DUPLICATE_SCAN_LIMIT + 1).maxTimeMS(5e3).lean();
+  if (docs.length > DUPLICATE_SCAN_LIMIT) return { status: 422, deleted: [], skipped: 0 };
+  const rows = docsToProducts(docs);
+  const result = plan(rows, requestedSku);
+  if (!result) return { status: 422, deleted: [], skipped: 0 };
+  const targets = Array.isArray(result.targets) ? result.targets : [];
+  const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
+  if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
+  const docsById = /* @__PURE__ */ new Map();
+  for (const doc of docs) {
+    const key = String(doc.data?.id ?? doc._id);
+    if (docsById.has(key)) return { status: 409, deleted: [], skipped: 0 };
+    docsById.set(key, doc);
+  }
+  if ([...ids].some((id) => !docsById.has(id))) return { status: 409, deleted: [], skipped: 0 };
+  if ([...ids].some((id) => !docsById.get(id)?.data || Array.isArray(docsById.get(id).data.children) || Array.isArray(docsById.get(id).data.children_models))) return { status: 409, deleted: [], skipped: 0 };
+  const deleted = [];
+  const deletedDocIds = [];
+  for (const id of ids) {
+    const doc = docsById.get(id);
+    const removed = await ProductModel.deleteOne({ _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } }).maxTimeMS(5e3);
+    if (removed.deletedCount !== 1) return { status: 409, deleted: [], skipped: 0 };
+    deleted.push(id);
+    deletedDocIds.push(doc._id);
+  }
+  const remaining = await ProductModel.find({ _id: { $in: deletedDocIds } }).select({ _id: 1 }).limit(deletedDocIds.length + 1).maxTimeMS(5e3).lean();
+  return { status: remaining.length ? 503 : 200, deleted: remaining.length ? [] : deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
+}
+async function mutateInventoryRowInStore(id, plan) {
+  if (isProductsDiskMode()) return mutateInventoryRowOnDisk(plan);
+  requireMongo();
+  const matches = { $or: [
+    { _id: id },
+    { "data.id": id },
+    { "data.children.id": id },
+    { "data.children_models.id": id }
+  ] };
+  const docs = await ProductModel.find(matches).read("primary").limit(2).maxTimeMS(5e3).lean();
+  if (docs.length > 1) return 409;
+  const result = plan(docsToProducts(docs));
+  if (result.status !== 200) return result.status;
+  const doc = docs[0];
+  const filter2 = { _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } };
+  if (!result.next) {
+    const deleted = await ProductModel.deleteOne(filter2).maxTimeMS(5e3);
+    if (deleted.deletedCount !== 1) return 409;
+  } else {
+    const stamped = stampInventorySortFields(result.next);
+    const updated = await ProductModel.updateOne(filter2, { $set: { data: stamped } }).maxTimeMS(5e3);
+    if (updated.modifiedCount !== 1) return 409;
+  }
+  const remaining = await ProductModel.exists(matches).read("primary").maxTimeMS(5e3);
+  return remaining ? 503 : 200;
+}
 async function loadSkuIndexLeanFromStore() {
   const items = [];
   const seen = /* @__PURE__ */ new Set();
@@ -88109,19 +88326,6 @@ async function upsertPosProductsToStoreAsync(products) {
     )
   );
   return docs.length;
-}
-async function deleteProductsByIdsFromStore(ids) {
-  if (isProductsDiskMode()) return deleteProductsByIdsFromDisk(ids);
-  requireMongo();
-  const safeIds = [...new Set(ids.map((id) => String(id || "").trim()).filter(Boolean))];
-  if (safeIds.length === 0) return 0;
-  let deleted = 0;
-  await enqueueWrite(async () => {
-    const result = await ProductModel.deleteMany({ _id: { $in: safeIds } });
-    deleted = Number(result.deletedCount || 0);
-    await setMeta("products_updated_at", (/* @__PURE__ */ new Date()).toISOString());
-  });
-  return deleted;
 }
 async function saveChannelListingsToStoreAsync(rows) {
   const list = Array.isArray(rows) ? rows.filter((r2) => r2 != null && typeof r2 === "object") : [];
@@ -99192,7 +99396,7 @@ var import_path13 = __toESM(require("path"), 1);
 init_appPaths();
 
 // services/importBatch.js
-var import_node_crypto8 = __toESM(require("node:crypto"), 1);
+var import_node_crypto9 = __toESM(require("node:crypto"), 1);
 function importBatchError(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
@@ -99238,7 +99442,7 @@ function normalizeImportBatch(body) {
       notes: String(row.notes || "").slice(0, 4e3)
     };
   });
-  const fingerprint = import_node_crypto8.default.createHash("sha256").update(JSON.stringify({ supplierId, items })).digest("hex");
+  const fingerprint = import_node_crypto9.default.createHash("sha256").update(JSON.stringify({ supplierId, items })).digest("hex");
   return { batchId, supplierId, items, fingerprint };
 }
 function productIndex(products) {
@@ -128565,7 +128769,7 @@ var import_ip_address = __toESM(require_ip_address(), 1);
 var import_node_net3 = require("node:net");
 var import_debug = __toESM(require_src5(), 1);
 var import_node_buffer3 = require("node:buffer");
-var import_node_crypto9 = require("node:crypto");
+var import_node_crypto10 = require("node:crypto");
 var import_node_net4 = require("node:net");
 var ipv4CompatibleSubnet = new import_ip_address.Address6("::/96");
 function ipKeyGenerator(ip, ipv6Subnet = 56) {
@@ -128747,7 +128951,7 @@ var getResetSeconds = (windowMs, resetTime) => {
   return resetSeconds;
 };
 var getPartitionKey = (key) => {
-  const hash2 = (0, import_node_crypto9.createHash)("sha256");
+  const hash2 = (0, import_node_crypto10.createHash)("sha256");
   hash2.update(key);
   const partitionKey = hash2.digest("hex").slice(0, 12);
   return import_node_buffer3.Buffer.from(partitionKey).toString("base64");
@@ -131982,7 +132186,14 @@ var deps11 = {
   upsertProductsToStoreAsync: async () => {
   },
   updateProductSkuFieldOnly: async () => ({ found: false, sku: "", target: null }),
-  deleteProductsByIdsFromStore: async () => {
+  loadInventorySkuScanRows: async () => {
+    throw new Error("inventory_scan_unavailable");
+  },
+  mutateInventoryRowInStore: async () => {
+    throw new Error("inventory_delete_unavailable");
+  },
+  mutateInventorySkuDuplicatesInStore: async () => {
+    throw new Error("inventory_duplicate_cleanup_unavailable");
   },
   loadProductsPageFromStore: async () => ({
     products: [],
@@ -132136,20 +132347,20 @@ function normalizeVariantRows(rawRows, parent) {
         message: `Ph\xE2n lo\u1EA1i d\xF2ng ${i2 + 1}: thi\u1EBFu T\xEAn ph\xE2n lo\u1EA1i ho\u1EB7c M\xE3 SKU.`
       };
     }
-    const skuKey = normalizeSkuKey(sku);
-    if (skuKey === parentSkuKey) {
+    const skuKey2 = normalizeSkuKey(sku);
+    if (skuKey2 === parentSkuKey) {
       return {
         error: "variant_sku_duplicate",
         message: `M\xE3 SKU "${sku}" tr\xF9ng v\u1EDBi SKU c\u1EE7a s\u1EA3n ph\u1EA9m cha.`
       };
     }
-    if (seen.has(skuKey)) {
+    if (seen.has(skuKey2)) {
       return {
         error: "variant_sku_duplicate",
         message: `M\xE3 SKU "${sku}" b\u1ECB l\u1EB7p gi\u1EEFa c\xE1c ph\xE2n lo\u1EA1i.`
       };
     }
-    seen.add(skuKey);
+    seen.add(skuKey2);
     rows.push({
       id: `${parent.id}-v${i2 + 1}`,
       title: `${parent.title} - ${modelName}`,
@@ -133243,52 +133454,57 @@ async function bulkSaveProducts(req, res) {
   }
   return res.json({ updated: updatedCount, products: next });
 }
-async function deleteProduct(req, res) {
+async function listInventorySkuDuplicates(req, res) {
+  res.set("Cache-Control", "no-store");
+  const requestedPage = Number(req.query?.page ?? 1);
+  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1) {
+    return res.status(400).json({ message: "S\u1ED1 trang SKU tr\xF9ng kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
   try {
-    const id = String(req.params.id);
-    const products = await deps11.loadProducts();
-    let found = false;
-    const next = [];
-    for (const p of products) {
-      if (p.id === id) {
-        found = true;
-        continue;
-      }
-      const children = deps11.getProductChildrenList(p);
-      if (children.length > 0) {
-        const filteredChildren = children.filter((c) => c.id !== id);
-        if (filteredChildren.length !== children.length) {
-          found = true;
-          if (filteredChildren.length === 0) continue;
-          const totalStock = filteredChildren.reduce(
-            (s2, c) => s2 + (Number(c.stock) || 0),
-            0
-          );
-          next.push({ ...p, children: filteredChildren, stock: totalStock });
-          continue;
-        }
-      }
-      next.push(p);
+    const rows = await deps11.withLocalDbTimeout(deps11.loadInventorySkuScanRows(DUPLICATE_SCAN_LIMIT), 6e3, "inventory_sku_duplicates");
+    const groups = findInventorySkuDuplicates(rows);
+    if (groups) return res.json({ success: true, ...paginateInventorySkuDuplicates(groups, requestedPage) });
+  } catch (err) {
+    if (err?.code !== "INVENTORY_SCAN_LIMIT") {
+      console.error("[Products] Duplicate scan failed", { code: err?.code });
+      return res.status(503).json({ message: "Kh\xF4ng th\u1EC3 qu\xE9t \u0111\u1EE7 SKU trong Kho g\u1ED1c. Vui l\xF2ng th\u1EED l\u1EA1i." });
     }
-    if (!found) {
-      return res.status(404).json({ error: "product_not_found" });
-    }
-    const nextIds = new Set(next.map((product) => String(product.id)));
-    await deps11.deleteProductsByIdsFromStore(
-      products.filter((product) => !nextIds.has(String(product.id))).map((product) => String(product.id))
-    );
-    await deps11.upsertProductsToStoreAsync(
-      next.filter(
-        (product) => products.find((before) => before.id === product.id) !== product
-      )
-    );
+  }
+  return res.status(422).json({ message: "Ch\u01B0a th\u1EC3 qu\xE9t h\u1EBFt Kho g\u1ED1c trong gi\u1EDBi h\u1EA1n an to\xE0n. \u0110\xE2y l\xE0 gi\u1EDBi h\u1EA1n qu\xE9t d\u1EEF li\u1EC7u, kh\xF4ng ph\u1EA3i gi\u1EDBi h\u1EA1n s\u1ED1 k\u1EBFt qu\u1EA3 SKU tr\xF9ng." });
+}
+async function cleanupInventorySkuDuplicates(req, res) {
+  const requestedSku = typeof req.body?.sku === "string" ? req.body.sku.trim() : "";
+  if (!requestedSku || requestedSku.length > 256) {
+    return res.status(400).json({ message: "SKU c\u1EA7n d\u1ECDn kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
+  try {
+    const backupFile = await deps11.backupInventoryBeforeDestructiveAction(`inventory-duplicate-${requestedSku}`);
+    const result = await deps11.mutateInventorySkuDuplicatesInStore(requestedSku, (rows, sku) => planInventorySkuDuplicateCleanup(rows, sku));
+    if (result.status === 422) return res.status(422).json({ message: "Ch\u01B0a th\u1EC3 x\xE1c \u0111\u1ECBnh \u0111\u1EA7y \u0111\u1EE7 nh\xF3m SKU \u0111\u1EC3 d\u1ECDn. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o." });
+    if (result.status === 409) return res.status(409).json({ message: "D\u1EEF li\u1EC7u SKU \u0111\xE3 thay \u0111\u1ED5i. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o; h\xE3y qu\xE9t l\u1EA1i." });
+    if (result.status === 503) return res.status(503).json({ message: "Ch\u01B0a x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 d\u1ECDn SKU. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c." });
+    deps11.writeInventoryAudit("inventory_duplicate_cleanup", { sku: requestedSku, deleted: result.deleted, skipped: result.skipped });
+    return res.json({ success: true, sku: requestedSku, deleted: result.deleted, deletedCount: result.deleted.length, skipped: result.skipped });
+  } catch (err) {
+    console.error("[Products] Duplicate cleanup failed", { code: err?.code });
+    return res.status(500).json({ error: "duplicate_cleanup_failed", message: "Kh\xF4ng th\u1EC3 d\u1ECDn SKU tr\xF9ng. Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c thay \u0111\u1ED5i." });
+  }
+}
+async function deleteProduct(req, res) {
+  const id = String(req.params.id ?? "").trim();
+  const { parentId, expectedSku, removesParent, variantCount } = req.body ?? {};
+  if (!id || id.length > 256 || parentId !== void 0 && parentId !== null && (typeof parentId !== "string" || !parentId.trim() || parentId.length > 256) || expectedSku !== void 0 && typeof expectedSku !== "string" || removesParent !== void 0 && typeof removesParent !== "boolean" || variantCount !== void 0 && (!Number.isSafeInteger(variantCount) || variantCount < 0)) {
+    return res.status(400).json({ message: "\u0110\u1ECBnh danh b\u1EA3n ghi kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
+  try {
+    const status = await deps11.mutateInventoryRowInStore(id, (rows) => planInventoryRowDelete(rows, { id, parentId, expectedSku, removesParent, variantCount }));
+    if (status === 404) return res.status(404).json({ error: "product_not_found", message: "Kh\xF4ng t\xECm th\u1EA5y b\u1EA3n ghi trong Kho g\u1ED1c." });
+    if (status === 503) return res.status(503).json({ message: "B\u1EA3n ghi v\u1EABn xu\u1EA5t hi\u1EC7n khi \u0111\u1ECDc l\u1EA1i Kho g\u1ED1c. Vui l\xF2ng t\u1EA3i l\u1EA1i \u0111\u1EC3 ki\u1EC3m tra tr\u01B0\u1EDBc khi x\xF3a l\u1EA7n n\u1EEFa." });
+    if (status !== 200) return res.status(409).json({ message: "B\u1EA3n ghi \u0111\xE3 thay \u0111\u1ED5i ho\u1EB7c tr\xF9ng \u0111\u1ECBnh danh n\u1ED9i b\u1ED9. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o." });
     return res.json({ deleted: id, success: true });
   } catch (err) {
-    console.error("[Products] DELETE failed:", err);
-    return res.status(500).json({
-      error: "delete_failed",
-      message: err instanceof Error ? err.message : "X\xF3a s\u1EA3n ph\u1EA9m th\u1EA5t b\u1EA1i"
-    });
+    console.error("[Products] DELETE failed", { code: err?.code });
+    return res.status(500).json({ error: "delete_failed", message: "Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 x\xF3a. Vui l\xF2ng t\u1EA3i l\u1EA1i Kho g\u1ED1c." });
   }
 }
 async function clearAllProducts(req, res) {
@@ -133996,6 +134212,9 @@ async function previewItemVariants(req, res) {
 // routes/productsRoutes.js
 var router18 = (0, import_express20.Router)();
 router18.get("/search", searchProducts);
+router18.get("/duplicates", listInventorySkuDuplicates);
+router18.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
+router18.get("/sku-duplicates", listInventorySkuDuplicates);
 router18.post("/sync-shopee", handleProductSyncShopee);
 router18.post("/update-price", updateProductPrice);
 router18.post("/shopee-item-preview", previewItemVariants);
@@ -141312,7 +141531,7 @@ async function parseOrderAddress(req, res) {
 }
 
 // controllers/orderDraftsController.js
-var import_node_crypto10 = require("node:crypto");
+var import_node_crypto11 = require("node:crypto");
 var import_mongoose19 = __toESM(require("mongoose"), 1);
 
 // models/OrderDraft.js
@@ -141453,7 +141672,7 @@ async function saveOrderDraft(req, res) {
   } catch (error) {
     return res.status(400).json({ success: false, error: error.message });
   }
-  const id = text(req.params.id || req.body.id || (0, import_node_crypto10.randomUUID)(), 100);
+  const id = text(req.params.id || req.body.id || (0, import_node_crypto11.randomUUID)(), 100);
   if (!/^[a-zA-Z0-9-]{10,100}$/.test(id)) return res.status(400).json({ success: false, error: "M\xE3 nh\xE1p kh\xF4ng h\u1EE3p l\u1EC7." });
   try {
     if (!req.params.id) {
@@ -142973,7 +143192,7 @@ function validateShopeeLeafCategoryId(categoryIdRaw, cache) {
 init_wooCommerce();
 
 // services/wooCommerceOrderSync.js
-var import_node_crypto11 = __toESM(require("node:crypto"), 1);
+var import_node_crypto12 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var WOO_SYNC_INTERVAL_MS = 6e4;
@@ -142991,7 +143210,7 @@ function wooSyncIntervalMs(env2 = process.env) {
 }
 function wooShopSyncKey(shop) {
   const url2 = String(shop.wooUrl || "").trim().replace(/\/+$/, "").toLowerCase();
-  return `woo-orders:${import_node_crypto11.default.createHash("sha256").update(url2).digest("hex")}`;
+  return `woo-orders:${import_node_crypto12.default.createHash("sha256").update(url2).digest("hex")}`;
 }
 function createWooCommerceOrderSync(deps23) {
   const fetchOrders = deps23.fetchOrders || fetchWooCommerceOrders;
@@ -143016,7 +143235,7 @@ function createWooCommerceOrderSync(deps23) {
       let totalOrdersImported = 0;
       for (const shop of shops) {
         const key = wooShopSyncKey(shop);
-        const token = import_node_crypto11.default.randomUUID();
+        const token = import_node_crypto12.default.randomUUID();
         let claimed = false;
         let imported = 0;
         try {
@@ -143314,7 +143533,7 @@ async function updateWooCommerceOrderStatus(req, res) {
 init_wooCommerce();
 
 // services/wooCommerceProductSync.js
-var import_node_crypto12 = __toESM(require("node:crypto"), 1);
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var DEFAULT_WOO_SYNC_CONFIG = {
@@ -143359,7 +143578,7 @@ function buildProductWooSyncHash(product, pricingConfig) {
     s: Math.max(0, Math.round(Number(c?.stock) || 0)),
     p: computeWooPrices(c?.sellingPrice, pricingConfig)
   }));
-  return import_node_crypto12.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
+  return import_node_crypto13.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
 function groupFlatShopeeProductsForWoo(products = []) {
   const byItemId = /* @__PURE__ */ new Map();
@@ -143999,7 +144218,7 @@ function createWooCommerceProductSync(deps23) {
 }
 
 // modules/orders/orderWorkLock.js
-var import_node_crypto13 = __toESM(require("node:crypto"), 1);
+var import_node_crypto14 = __toESM(require("node:crypto"), 1);
 var import_mongoose21 = __toESM(require("mongoose"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var completedOwners = /* @__PURE__ */ new Map();
@@ -144011,7 +144230,7 @@ async function withOrderWorkLock(shopId, orderSn, work) {
   if (import_mongoose21.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
   const locks = db.collection("shopee_order_work_locks");
   const key = `${shopId}:${orderSn}`;
-  const owner = import_node_crypto13.default.randomUUID();
+  const owner = import_node_crypto14.default.randomUUID();
   if (completedOwners.has(key)) {
     await locks.deleteOne({ _id: key, owner: completedOwners.get(key) });
     completedOwners.delete(key);
@@ -152802,8 +153021,8 @@ async function upsertChannelListingsBatch(batchRows, shopId, shopName, options) 
       const ids = resolveUpsertItemModelFromRow(listing);
       if (!ids) continue;
       byKey.set(channelListingUpsertKey(ids.itemId, ids.modelId), listing);
-      const skuKey = normalizeSkuKey2(listing?.sku);
-      if (skuKey) existingSkus.add(skuKey);
+      const skuKey2 = normalizeSkuKey2(listing?.sku);
+      if (skuKey2) existingSkus.add(skuKey2);
     }
     let scanned = 0;
     let skipped = 0;
@@ -152816,8 +153035,8 @@ async function upsertChannelListingsBatch(batchRows, shopId, shopName, options) 
         scanned++;
         const key = channelListingUpsertKey(ids.itemId, ids.modelId);
         const prev = byKey.get(key);
-        const skuKey = normalizeSkuKey2(item?.sku);
-        if (skipExisting && (prev || skuKey && existingSkus.has(skuKey))) {
+        const skuKey2 = normalizeSkuKey2(item?.sku);
+        if (skipExisting && (prev || skuKey2 && existingSkus.has(skuKey2))) {
           skipped++;
           continue;
         }
@@ -152857,7 +153076,7 @@ async function upsertChannelListingsBatch(batchRows, shopId, shopName, options) 
           insertItemIdByKey.set(key, ids.itemId);
         }
         byKey.set(key, row);
-        if (skuKey) existingSkus.add(skuKey);
+        if (skuKey2) existingSkus.add(skuKey2);
       } catch (rowErr) {
         console.error("DB Save Error: (skip row)", rowErr);
       }
@@ -161741,7 +161960,9 @@ async function startServer() {
     flattenProductsForStockSync,
     upsertProductsToStoreAsync,
     updateProductSkuFieldOnly,
-    deleteProductsByIdsFromStore,
+    loadInventorySkuScanRows,
+    mutateInventoryRowInStore,
+    mutateInventorySkuDuplicatesInStore,
     loadProductsPageFromStore,
     loadProductsByIdsFromStore,
     searchProductsFromStore,

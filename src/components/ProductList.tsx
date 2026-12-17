@@ -218,6 +218,7 @@ export default function ProductList({
   const [isImportingPrice, setIsImportingPrice] = useState(false);
   const [duplicateGroups, setDuplicateGroups] = useState<InventorySkuGroup[] | null>(null);
   const [duplicateLoading, setDuplicateLoading] = useState(false);
+  const [duplicateCleanupSku, setDuplicateCleanupSku] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState('');
   const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
@@ -254,6 +255,31 @@ export default function ProductList({
       setDuplicateError(err instanceof Error ? err.message : 'Không thể tải danh sách SKU trùng.');
     } finally {
       setDuplicateLoading(false);
+    }
+  };
+
+  const cleanupDuplicateSku = async (sku: string) => {
+    if (deletingRef.current || !confirm(`Tự động dọn SKU ${sku}? Bản trong sản phẩm cha sẽ được giữ lại; chỉ bản độc lập dư mới bị xóa.`)) return;
+    deletingRef.current = true;
+    setDuplicateCleanupSku(sku);
+    setDuplicateError('');
+    try {
+      const token = localStorage.getItem('admin_token');
+      if (!token) throw new Error('Vui lòng đăng nhập lại để dọn SKU trùng.');
+      const res = await fetch('/api/products/duplicates/cleanup', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku }),
+      });
+      const data = await parseJsonResponse<{ success?: boolean; deletedCount?: number; skipped?: number; message?: string }>(res);
+      if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU trùng.');
+      alert(data.deletedCount ? `Đã xóa ${data.deletedCount} bản độc lập của SKU ${sku}.` : `Không có bản độc lập dư để xóa cho SKU ${sku}.`);
+      await loadDuplicateGroups(duplicatePage.page);
+    } catch (err) {
+      setDuplicateError(err instanceof Error ? err.message : 'Không thể dọn SKU trùng.');
+    } finally {
+      deletingRef.current = false;
+      setDuplicateCleanupSku(null);
     }
   };
 
@@ -1336,7 +1362,14 @@ export default function ProductList({
               <p className="text-sm text-gray-600">{duplicateGroups.length ? `${duplicatePage.totalGroups} nhóm SKU trùng, ${duplicatePage.totalRows} bản ghi. Chọn đúng bản ghi cần xóa.` : 'Không tìm thấy SKU trùng.'}</p>
               {duplicateGroups.map(({ sku, rows, totalRows = rows.length }) => (
                 <div key={sku} className="rounded-xl border border-gray-200 p-3">
-                  <h4 className="font-bold">SKU: {rows[0].sku} ({rows.length === totalRows ? totalRows : `${rows.length}/${totalRows}`} bản ghi)</h4>
+                  <div className="flex items-center justify-between gap-3">
+                    <h4 className="font-bold">SKU: {rows[0].sku} ({rows.length === totalRows ? totalRows : `${rows.length}/${totalRows}`} bản ghi)</h4>
+                    <button type="button" disabled={deleting || duplicateLoading || duplicateCleanupSku !== null}
+                      className="shrink-0 rounded-lg bg-amber-600 px-3 py-1 text-sm font-semibold text-white disabled:opacity-50"
+                      onClick={() => void cleanupDuplicateSku(sku)}>
+                      {duplicateCleanupSku === sku ? 'Đang dọn…' : 'Tự động dọn SKU'}
+                    </button>
+                  </div>
                   <ul className="divide-y divide-gray-100">
                     {rows.map((row, index) => {
                       const impact = row.removesParent ? ' và sản phẩm cha không còn phân loại'

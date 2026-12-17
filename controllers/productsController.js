@@ -10,7 +10,7 @@ import {
   resolveProductWithShopeeMapping,
 } from "../services/stockSyncQueue.js";
 
-import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, paginateInventorySkuDuplicates, planInventoryRowDelete } from "../utils/inventorySkuDuplicates.js";
+import { DUPLICATE_SCAN_LIMIT, findInventorySkuDuplicates, paginateInventorySkuDuplicates, planInventoryRowDelete, planInventorySkuDuplicateCleanup } from "../utils/inventorySkuDuplicates.js";
 
 const PRODUCTS_PAGE_SIZE_DEFAULT = 50;
 const PRODUCTS_PAGE_SIZE_MAX = 50;
@@ -29,6 +29,7 @@ let deps = {
   updateProductSkuFieldOnly: async () => ({ found: false, sku: "", target: null }),
   loadInventorySkuScanRows: async () => { throw new Error("inventory_scan_unavailable"); },
   mutateInventoryRowInStore: async () => { throw new Error("inventory_delete_unavailable"); },
+  mutateInventorySkuDuplicatesInStore: async () => { throw new Error("inventory_duplicate_cleanup_unavailable"); },
   loadProductsPageFromStore: async () => ({
     products: [],
     page: 1,
@@ -1557,6 +1558,27 @@ export async function listInventorySkuDuplicates(req, res) {
     }
   }
   return res.status(422).json({ message: "Chưa thể quét hết Kho gốc trong giới hạn an toàn. Đây là giới hạn quét dữ liệu, không phải giới hạn số kết quả SKU trùng." });
+}
+
+/** POST /api/products/duplicates/cleanup — giữ child trong parent, xóa standalone. */
+export async function cleanupInventorySkuDuplicates(req, res) {
+  const requestedSku = typeof req.body?.sku === "string" ? req.body.sku.trim() : "";
+  if (!requestedSku || requestedSku.length > 256) {
+    return res.status(400).json({ message: "SKU cần dọn không hợp lệ." });
+  }
+  try {
+    const backupFile = await deps.backupInventoryBeforeDestructiveAction(`inventory-duplicate-${requestedSku}`);
+    const result = await deps.mutateInventorySkuDuplicatesInStore(requestedSku, (rows, sku) =>
+      planInventorySkuDuplicateCleanup(rows, sku));
+    if (result.status === 422) return res.status(422).json({ message: "Chưa thể xác định đầy đủ nhóm SKU để dọn. Không xóa bản ghi nào." });
+    if (result.status === 409) return res.status(409).json({ message: "Dữ liệu SKU đã thay đổi. Không xóa bản ghi nào; hãy quét lại." });
+    if (result.status === 503) return res.status(503).json({ message: "Chưa xác nhận được kết quả dọn SKU. Hãy tải lại Kho gốc." });
+    deps.writeInventoryAudit("inventory_duplicate_cleanup", { sku: requestedSku, deleted: result.deleted, skipped: result.skipped });
+    return res.json({ success: true, sku: requestedSku, deleted: result.deleted, deletedCount: result.deleted.length, skipped: result.skipped });
+  } catch (err) {
+    console.error("[Products] Duplicate cleanup failed", { code: err?.code });
+    return res.status(500).json({ error: "duplicate_cleanup_failed", message: "Không thể dọn SKU trùng. Không xác nhận được thay đổi." });
+  }
 }
 
 /** DELETE /api/products/:id */

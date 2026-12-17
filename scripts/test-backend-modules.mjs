@@ -249,7 +249,7 @@ test("createProduct bỏ qua đọc inventory khi được yêu cầu nhưng gi�
 });
 
 test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', async () => {
-  const { findInventorySkuDuplicates, planInventoryRowDelete } = await import('../utils/inventorySkuDuplicates.js');
+  const { findInventorySkuDuplicates, planInventoryRowDelete, planInventorySkuDuplicateCleanup } = await import('../utils/inventorySkuDuplicates.js');
   const first = { id: 'p1', title: 'Cùng tên', children: [{ id: 'c1', sku: ' BT440 ', stock: 4 }, { id: 'keep', sku: 'KHAC', stock: 7 }] };
   const second = { id: 'p2', title: 'Cùng tên', children_models: [{ id: 'c2', sku: 'bt440', stock: 9 }] };
   const rows = [first, ...Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, title: 'Cùng tên', sku: '' })), second];
@@ -266,6 +266,21 @@ test('Kho gốc tìm SKU trùng ngoài trang và chỉ xóa đúng bản ghi', a
   assert.equal(planInventoryRowDelete([first, { ...first }], { id: 'p1', parentId: null }).status, 409);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: false }).status, 409);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: true }).next, null);
+  const cleanupWithParent = planInventorySkuDuplicateCleanup([
+    { id: 'standalone', sku: 'bt440' },
+    { id: 'parent', children: [{ id: 'nested', sku: 'BT440' }] },
+  ], ' BT440 ');
+  assert.deepEqual(cleanupWithParent.targets.map(({ id }) => id), ['standalone']);
+  const cleanupStandaloneOnly = planInventorySkuDuplicateCleanup([
+    { id: 'one', sku: 'DUP' },
+    { id: 'two', sku: 'dup' },
+  ], 'dup');
+  assert.deepEqual(cleanupStandaloneOnly.targets.map(({ id }) => id), ['two']);
+  const cleanupMirror = planInventorySkuDuplicateCleanup([
+    { id: 'standalone-mirror', sku: 'MIRROR' },
+    { id: 'parent-mirror', children: [{ id: 'nested-mirror', sku: 'mirror' }], children_models: [{ id: 'nested-mirror', sku: 'MIRROR' }] },
+  ], 'mirror');
+  assert.deepEqual(cleanupMirror.targets.map(({ id }) => id), ['standalone-mirror']);
   const mirrored = { ...first, children_models: [{ id: 'c1', sku: 'bt440' }] };
   const mirroredResult = planInventoryRowDelete([mirrored, second], { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
   assert.equal(mirroredResult.status, 200);
