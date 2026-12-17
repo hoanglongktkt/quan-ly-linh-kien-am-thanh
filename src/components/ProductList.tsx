@@ -325,7 +325,7 @@ export default function ProductList({
 
   const runBulkAutoCleanup = async (apply = false) => {
     if (deletingRef.current || (apply && (!bulkAutoCleanup?.canApply || !bulkAutoCleanup.deleteCount))) return;
-    if (apply && !confirm(`Xóa ${bulkAutoCleanup.deleteCount} bản Shopee độc lập dư trong toàn kho? Bản trong sản phẩm cha sẽ được giữ lại.`)) return;
+    if (apply && !confirm(`Xóa ${bulkAutoCleanup.deleteCount} bản độc lập dư trong toàn kho? Bản trong sản phẩm cha sẽ được giữ lại.`)) return;
     deletingRef.current = true;
     setBulkCleanupBusy(true);
     setBulkAutoCleanupState(apply ? 'applying' : 'previewing');
@@ -335,7 +335,7 @@ export default function ProductList({
       if (!token) throw new Error('Vui lòng đăng nhập lại để dọn SKU trùng.');
       const res = await fetch('/api/products/duplicates/cleanup-bulk', {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'shopee-standalone-with-parent', ...(apply ? { revision: bulkAutoCleanup?.revision } : {}) }),
+        body: JSON.stringify({ scope: 'all-standalone-duplicates', ...(apply ? { revision: bulkAutoCleanup?.revision } : {}) }),
       });
       const data = await parseJsonResponse<Partial<BulkCleanupSummary> & { success?: boolean; deletedCount?: number; batchId?: string; message?: string }>(res);
       if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU toàn kho.');
@@ -345,7 +345,7 @@ export default function ProductList({
         await Promise.all([loadDuplicateGroups(), onRefreshProducts?.({ page: 1, append: false, forceRefresh: true })]);
       } else if (data.revision) {
         setBulkAutoCleanup(data as BulkCleanupSummary);
-        setDuplicateNotice(data.deleteCount ? `Có ${data.deleteCount} bản Shopee độc lập dư có thể dọn.` : 'Không có bản Shopee độc lập dư đủ điều kiện để dọn.');
+        setDuplicateNotice(data.deleteCount ? `Có ${data.deleteCount} bản độc lập dư có thể dọn.` : 'Không có bản độc lập dư đủ điều kiện để dọn.');
       }
     } catch (err) {
       setDuplicateError(err instanceof Error ? err.message : 'Không thể dọn SKU toàn kho.');

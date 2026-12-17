@@ -78700,21 +78700,30 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
   const signature = (product) => JSON.stringify(Object.keys(product).sort().filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key)).map((key) => [key, product[key]]));
   for (const { rows } of groups) {
     const scopedShopeeOnly = scope2 === "shopee-standalone-with-parent";
+    const allStandalone = scope2 === "all-standalone-duplicates";
     const eligible = ({ id, parentId, variantCount }) => {
       const product = roots.get(id);
       return parentId === null && variantCount === 0 && counts.get(id) === 1 && !protectedIds.has(id) && product.stock === 0 && (product.total_stock == null || product.total_stock === 0) && !Object.keys(product).some((key) => /shopee|tiktok|woo|channel|reserv|allocat|mapping|linked/i.test(key) && (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
     };
     if (scopedShopeeOnly && !rows.some((row) => checkShopeeRoot(row))) continue;
-    const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
-    const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
+    const nestedRows = rows.filter((row) => row.parentId !== null);
+    const standaloneRows = rows.filter((row) => row.parentId === null && row.variantCount === 0);
+    const keeper = allStandalone ? standaloneRows.find((row) => eligible(row)) ?? standaloneRows.find((row) => !eligible(row)) ?? standaloneRows[0] : rows.find((row) => !eligible(row)) ?? rows[0];
+    const rootKeeper = keeper && keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
     const reasons = /* @__PURE__ */ new Set();
-    for (const row of rows) {
-      const check = checkShopeeRoot(row);
-      if (check === "redundant") targets.push(row.id);
-      else if (check) reasons.add(check);
+    if (!allStandalone) {
+      for (const row of rows) {
+        const check = checkShopeeRoot(row);
+        if (check === "redundant") targets.push(row.id);
+        else if (check) reasons.add(check);
+      }
     }
-    if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
+    if (allStandalone && keeper && rootKeeper) {
+      for (const row of standaloneRows) {
+        if (row !== keeper && eligible(row)) targets.push(row.id);
+      }
+    } else if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       const key = signature({ ...rootKeeper, stock: 0 });
       for (const row of rows) {
         if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
@@ -133823,7 +133832,7 @@ async function cleanupInventorySkuDuplicatesBulk(req, res) {
   if (!deps11.isProductsDiskMode()) return res.status(409).json({ message: "D\u1ECDn to\xE0n kho ch\u01B0a h\u1ED7 tr\u1EE3 Kho g\u1ED1c l\u01B0u tr\xEAn MongoDB." });
   const revision = req.body?.revision;
   const scope2 = req.body?.scope;
-  if (scope2 !== void 0 && scope2 !== "shopee-standalone-with-parent") {
+  if (scope2 !== void 0 && !["shopee-standalone-with-parent", "all-standalone-duplicates"].includes(scope2)) {
     return res.status(400).json({ message: "Ph\u1EA1m vi d\u1ECDn SKU kh\xF4ng h\u1EE3p l\u1EC7." });
   }
   if (revision !== void 0 && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {

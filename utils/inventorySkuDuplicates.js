@@ -148,6 +148,7 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
     .map((key) => [key, product[key]]));
   for (const { rows } of groups) {
     const scopedShopeeOnly = scope === 'shopee-standalone-with-parent';
+    const allStandalone = scope === 'all-standalone-duplicates';
     const eligible = ({ id, parentId, variantCount }) => {
       const product = roots.get(id);
       return parentId === null && variantCount === 0 && counts.get(id) === 1 &&
@@ -156,16 +157,26 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
           (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
     };
     if (scopedShopeeOnly && !rows.some((row) => checkShopeeRoot(row))) continue;
-    const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
-    const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
+    const nestedRows = rows.filter((row) => row.parentId !== null);
+    const standaloneRows = rows.filter((row) => row.parentId === null && row.variantCount === 0);
+    const keeper = allStandalone
+      ? (standaloneRows.find((row) => eligible(row)) ?? standaloneRows.find((row) => !eligible(row)) ?? standaloneRows[0])
+      : rows.find((row) => !eligible(row)) ?? rows[0];
+    const rootKeeper = keeper && keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
     const reasons = new Set();
-    for (const row of rows) {
-      const check = checkShopeeRoot(row);
-      if (check === 'redundant') targets.push(row.id);
-      else if (check) reasons.add(check);
+    if (!allStandalone) {
+      for (const row of rows) {
+        const check = checkShopeeRoot(row);
+        if (check === 'redundant') targets.push(row.id);
+        else if (check) reasons.add(check);
+      }
     }
-    if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
+    if (allStandalone && keeper && rootKeeper) {
+      for (const row of standaloneRows) {
+        if (row !== keeper && eligible(row)) targets.push(row.id);
+      }
+    } else if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       // So sánh riêng tồn để có thể giữ bản có tồn và bỏ bản tương đương tồn 0.
       const key = signature({ ...rootKeeper, stock: 0 });
       for (const row of rows) {

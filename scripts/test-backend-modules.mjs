@@ -307,6 +307,23 @@ test('Dọn toàn Kho gốc xử lý 1.000 nhóm và giữ bản ghi được b�
   for (const id of ['extra-0', 'extra-2', 'extra-3', 'keep-1']) assert.ok(!result.targets.includes(id));
 });
 
+test('Dọn toàn kho theo phạm vi độc lập giữ một bản chính và bỏ qua sản phẩm cha', async () => {
+  const { planBulkInventorySkuCleanup } = await import('../utils/inventorySkuDuplicates.js');
+  const result = planBulkInventorySkuCleanup([
+    { id: 'main', sku: 'SKU-1', stock: 0, title: 'Chính' },
+    { id: 'extra-a', sku: 'sku-1', stock: 0, title: 'Dư A' },
+    { id: 'extra-b', sku: ' SKU-1 ', stock: 0, title: 'Dư B' },
+    { id: 'parent', sku: 'SKU-1', children: [{ id: 'child', sku: 'SKU-1' }] },
+  ], new Set(), new Set(), 'all-standalone-duplicates');
+  assert.deepEqual(result.targets, ['extra-a', 'extra-b']);
+
+  const protectedResult = planBulkInventorySkuCleanup([
+    { id: 'main', sku: 'SKU-2', stock: 0 },
+    { id: 'extra', sku: 'sku-2', stock: 0, linkedProductId: 'marketplace-1' },
+  ], new Set(), new Set(), 'all-standalone-duplicates');
+  assert.deepEqual(protectedResult.targets, []);
+});
+
 test('Dọn toàn kho giữ biến thể Shopee và chỉ xóa dòng đứng riêng tương đương', async () => {
   const { planBulkInventorySkuCleanup } = await import('../utils/inventorySkuDuplicates.js');
   const id = 'shopee-item-3614105760-model-176084072095';

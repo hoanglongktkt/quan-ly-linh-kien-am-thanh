@@ -1587,7 +1587,7 @@ export async function cleanupInventorySkuDuplicatesBulk(req, res) {
   if (!deps.isProductsDiskMode()) return res.status(409).json({ message: "Dọn toàn kho chưa hỗ trợ Kho gốc lưu trên MongoDB." });
   const revision = req.body?.revision;
   const scope = req.body?.scope;
-  if (scope !== undefined && scope !== 'shopee-standalone-with-parent') {
+  if (scope !== undefined && !['shopee-standalone-with-parent', 'all-standalone-duplicates'].includes(scope)) {
     return res.status(400).json({ message: "Phạm vi dọn SKU không hợp lệ." });
   }
   if (revision !== undefined && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
