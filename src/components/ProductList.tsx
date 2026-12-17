@@ -1499,12 +1499,17 @@ export default function ProductList({
               <fieldset disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} className="flex flex-wrap items-center gap-3 text-sm disabled:opacity-60">
                 <span>Đã chọn {duplicateSelection.size} dòng trên toàn kho</span>
                 <button type="button" className="rounded-lg bg-orange-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runBulkAutoCleanup()} disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null}>
-                  {bulkAutoCleanupState === 'previewing' ? 'Đang xem trước…' : 'Tự động dọn SKU toàn kho'}
+                  {bulkAutoCleanupState === 'previewing' ? 'Đang xem trước…' : 'Xem trước dọn SKU toàn kho'}
                 </button>
                 {bulkAutoCleanup && bulkAutoCleanup.deleteCount > 0 && (
-                  <button type="button" className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runBulkAutoCleanup(true)} disabled={bulkCleanupBusy || !bulkAutoCleanup.canApply}>
-                    {bulkAutoCleanupState === 'applying' ? 'Đang dọn…' : `Xác nhận dọn ${bulkAutoCleanup.deleteCount} bản`}
-                  </button>
+                  <>
+                    <button type="button" className="rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white disabled:opacity-50" onClick={() => void runBulkAutoCleanup(true)} disabled={bulkCleanupBusy || !bulkAutoCleanup.canApply}>
+                      {bulkAutoCleanupState === 'applying' ? 'Đang dọn…' : `Xác nhận dọn ${bulkAutoCleanup.deleteCount} bản`}
+                    </button>
+                    {!bulkAutoCleanup.canApply && (
+                      <span className="text-xs font-semibold text-amber-800">Cần bật chế độ bảo trì Kho gốc trước khi xác nhận.</span>
+                    )}
+                  </>
                 )}
                 <button type="button" className="rounded-lg border px-3 py-1" onClick={() => void runDuplicateSelection('suggest')}>Chọn đề xuất toàn kho</button>
                 <button type="button" disabled={!duplicateSelection.size} className="rounded-lg border px-3 py-1 disabled:opacity-50" onClick={() => { setDuplicateSelection(new Map()); setDuplicateReview(null); }}>Bỏ chọn tất cả</button>
