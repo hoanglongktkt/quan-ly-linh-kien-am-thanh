@@ -227,7 +227,8 @@ export async function cleanupBulkInventoryOnDisk(
   if (!current) return { status: 422 };
   if (initial.hash !== snapshot(new Set())?.hash) return { status: 409 };
   const result = { revision: current.hash, totalGroups: current.plan.totalGroups,
-    remainingGroups: current.plan.remainingGroups, deleteCount: current.plan.targets.length };
+    remainingGroups: current.plan.remainingGroups, deleteCount: current.plan.targets.length,
+    blocked: current.plan.blocked };
   if (!revision) return { status: 200, ...result };
   if (revision !== current.hash) return { status: 409 };
   if (!result.deleteCount) return { status: 200, ...result, deletedCount: 0 };

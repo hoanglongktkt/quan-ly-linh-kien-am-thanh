@@ -118,25 +118,29 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
     }
   }
   const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) =>
-    !['sku', 'createdAt', 'updatedAt', 'lastSynced'].includes(key) &&
+    !['sku', 'title', 'name', 'modelName', 'createdAt', 'updatedAt', 'lastSynced'].includes(key) &&
     !(['children', 'children_models'].includes(key) && Array.isArray(value) && value.length === 0)));
-  const isRedundantShopeeRoot = ({ id, sku, parentId, variantCount }) => {
+  const checkShopeeRoot = ({ id, sku, parentId, variantCount }) => {
     const model = /^shopee-item-(\d+)-model-(\d+)$/.exec(id);
-    if (!model || parentId !== null || variantCount || rootCounts.get(id) !== 1 || protectedPosIds.has(id)) return false;
     const hits = childrenById.get(id) ?? [];
-    const parent = hits[0]?.parent;
+    if (!model || parentId !== null || !hits.length) return null;
+    const parent = hits[0].parent;
     const expectedParent = `shopee-item-${model[1]}`;
-    if (rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 ||
-        hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length) return false;
     const root = roots.get(id);
-    if (typeof root.stock !== 'number' || !Number.isFinite(root.stock) || root.stock < 0 ||
-        Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return false;
+    if (variantCount || rootCounts.get(id) !== 1 || rowId(parent) !== expectedParent ||
+        rootCounts.get(expectedParent) !== 1 || hits.length > 2 ||
+        new Set(hits.map((hit) => hit.listIndex)).size !== hits.length ||
+        ['models', 'variations'].some((key) => root[key]?.length) ||
+        hits.some(({ child, parent: owner }) => owner !== parent || skuKey(child.sku) !== skuKey(sku))) return 'identity';
+    if (protectedPosIds.has(id) || Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return 'pos';
+    if (!Number.isFinite(root.stock) || root.stock < 0 || hits.some(({ child }) =>
+      ['stock', 'total_stock', 'sellingPrice', 'importPrice'].some((key) => !isDeepStrictEqual(child[key], root[key])))) return 'stockOrPrice';
+    // Tên hiển thị có thể khác cách ghép. Mapping theo ID vẫn trỏ được tới biến thể cùng ID.
     const fields = comparableModel(root);
-    // Cùng ID nên mapping theo ID không mất đích; vẫn chặn POS và khác biệt nghiệp vụ.
-    return hits.every(({ child, parent: owner }) => owner === parent && skuKey(child.sku) === skuKey(sku) &&
-      isDeepStrictEqual(comparableModel(child), fields));
+    return hits.every(({ child }) => isDeepStrictEqual(comparableModel(child), fields)) ? 'redundant' : 'differentData';
   };
   const targets = [];
+  const blocked = { identity: 0, pos: 0, stockOrPrice: 0, differentData: 0, other: 0 };
   let remainingGroups = 0;
   // Chỉ coi các bản giống nhau về nghiệp vụ là bản dư; giữ nguyên mọi trường khác.
   const signature = (product) => JSON.stringify(Object.keys(product).sort()
@@ -153,8 +157,11 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
+    const reasons = new Set();
     for (const row of rows) {
-      if (isRedundantShopeeRoot(row)) targets.push(row.id);
+      const check = checkShopeeRoot(row);
+      if (check === 'redundant') targets.push(row.id);
+      else if (check) reasons.add(check);
     }
     if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       // So sánh riêng tồn để có thể giữ bản có tồn và bỏ bản tương đương tồn 0.
@@ -163,9 +170,13 @@ export function planBulkInventorySkuCleanup(products, protectedIds, protectedPos
         if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
       }
     }
-    if (rows.length - (targets.length - before) > 1) remainingGroups++;
+    if (rows.length - (targets.length - before) > 1) {
+      remainingGroups++;
+      if (!reasons.size) reasons.add('other');
+      for (const reason of reasons) blocked[reason]++;
+    }
   }
-  return { targets, totalGroups: groups.length, remainingGroups };
+  return { targets, totalGroups: groups.length, remainingGroups, blocked };
 }
 
 export function planInventoryRowDelete(products, target) {

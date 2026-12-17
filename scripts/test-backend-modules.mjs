@@ -311,10 +311,16 @@ test('Dọn toàn kho giữ biến thể Shopee và chỉ xóa dòng đứng ri�
   const { planBulkInventorySkuCleanup } = await import('../utils/inventorySkuDuplicates.js');
   const id = 'shopee-item-3614105760-model-176084072095';
   const variant = { id, sku: 'SKU A', title: 'Dây điện - Đỏ', stock: 4, sellingPrice: 3000, importPrice: 1000 };
-  const root = { ...variant, sku: ' sku  a ', lastSynced: '2026-12-16' };
+  const root = { ...variant, sku: ' sku  a ', title: 'Dây điện đỏ 1 mm', lastSynced: '2026-12-16' };
   const parent = { id: 'shopee-item-3614105760', children: [variant], children_models: [{ ...variant }] };
   const preview = (rows, pos = new Set()) => planBulkInventorySkuCleanup(rows, new Set([id]), pos);
-  assert.deepEqual(preview([root, parent]), { targets: [id], totalGroups: 1, remainingGroups: 0 });
+  assert.deepEqual(preview([root, parent]), {
+    targets: [id], totalGroups: 1, remainingGroups: 0,
+    blocked: { identity: 0, pos: 0, stockOrPrice: 0, differentData: 0, other: 0 },
+  });
+  const different = preview([{ ...root, description: 'Mô tả riêng' }, parent]);
+  assert.deepEqual(different.targets, []);
+  assert.equal(different.blocked.differentData, 1);
   assert.deepEqual(preview([parent, root]).targets, [id]);
   assert.deepEqual(preview([root, parent], new Set([id])).targets, []);
   assert.deepEqual(preview([root, root, parent]).targets, []);

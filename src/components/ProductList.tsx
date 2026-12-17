@@ -276,12 +276,21 @@ export default function ProductList({
         const data = await parseJsonResponse<{
           success?: boolean; revision: string; canApply: boolean; message?: string;
           totalGroups: number; remainingGroups: number; deleteCount: number; deletedCount?: number;
+          blocked?: Partial<Record<'identity' | 'pos' | 'stockOrPrice' | 'differentData' | 'other', number>>;
         }>(res);
         if (!res.ok || data?.success !== true) throw new Error(data?.message || 'Không thể dọn SKU trùng toàn kho.');
         return data;
       };
       const preview = await request();
-      const summary = `Tìm thấy ${preview.totalGroups} nhóm SKU trùng. Có thể xóa ${preview.deleteCount} bản dư; dự kiến còn ${preview.remainingGroups} nhóm trùng cần xem lại.`;
+      const reasons = [
+        [preview.blocked?.identity, 'Không xác định được duy nhất sản phẩm cha và biến thể'],
+        [preview.blocked?.pos, 'Có tham chiếu hoặc giữ chỗ POS'],
+        [preview.blocked?.stockOrPrice, 'Khác hoặc thiếu thông tin tồn kho/giá'],
+        [preview.blocked?.differentData, 'Khác dữ liệu sản phẩm ngoài tên hiển thị'],
+        [preview.blocked?.other, 'Không có dòng dư đáp ứng điều kiện xóa'],
+      ].filter(([count]) => Number(count) > 0).map(([count, label]) => `– ${label}: ${count} nhóm`);
+      const details = reasons.length ? `\nLý do giữ lại (một nhóm có thể có nhiều lý do):\n${reasons.join('\n')}` : '';
+      const summary = `Tìm thấy ${preview.totalGroups} nhóm SKU trùng. Có thể xóa ${preview.deleteCount} bản dư; dự kiến còn ${preview.remainingGroups} nhóm trùng cần xem lại.${details}`;
       if (!preview.deleteCount || !preview.canApply) {
         alert(`${summary}${preview.deleteCount && !preview.canApply ? '\nChỉ được xóa trong cửa sổ bảo trì Kho gốc.' : ''}`);
         return;

@@ -78680,20 +78680,22 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
       }
     }
   }
-  const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) => !["sku", "createdAt", "updatedAt", "lastSynced"].includes(key) && !(["children", "children_models"].includes(key) && Array.isArray(value) && value.length === 0)));
-  const isRedundantShopeeRoot = ({ id, sku, parentId, variantCount }) => {
+  const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) => !["sku", "title", "name", "modelName", "createdAt", "updatedAt", "lastSynced"].includes(key) && !(["children", "children_models"].includes(key) && Array.isArray(value) && value.length === 0)));
+  const checkShopeeRoot = ({ id, sku, parentId, variantCount }) => {
     const model = /^shopee-item-(\d+)-model-(\d+)$/.exec(id);
-    if (!model || parentId !== null || variantCount || rootCounts.get(id) !== 1 || protectedPosIds.has(id)) return false;
     const hits = childrenById.get(id) ?? [];
-    const parent = hits[0]?.parent;
+    if (!model || parentId !== null || !hits.length) return null;
+    const parent = hits[0].parent;
     const expectedParent = `shopee-item-${model[1]}`;
-    if (rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 || hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length) return false;
     const root = roots.get(id);
-    if (typeof root.stock !== "number" || !Number.isFinite(root.stock) || root.stock < 0 || Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return false;
+    if (variantCount || rootCounts.get(id) !== 1 || rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 || hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length || ["models", "variations"].some((key) => root[key]?.length) || hits.some(({ child, parent: owner }) => owner !== parent || skuKey(child.sku) !== skuKey(sku))) return "identity";
+    if (protectedPosIds.has(id) || Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return "pos";
+    if (!Number.isFinite(root.stock) || root.stock < 0 || hits.some(({ child }) => ["stock", "total_stock", "sellingPrice", "importPrice"].some((key) => !(0, import_node_util.isDeepStrictEqual)(child[key], root[key])))) return "stockOrPrice";
     const fields = comparableModel(root);
-    return hits.every(({ child, parent: owner }) => owner === parent && skuKey(child.sku) === skuKey(sku) && (0, import_node_util.isDeepStrictEqual)(comparableModel(child), fields));
+    return hits.every(({ child }) => (0, import_node_util.isDeepStrictEqual)(comparableModel(child), fields)) ? "redundant" : "differentData";
   };
   const targets = [];
+  const blocked = { identity: 0, pos: 0, stockOrPrice: 0, differentData: 0, other: 0 };
   let remainingGroups = 0;
   const signature = (product) => JSON.stringify(Object.keys(product).sort().filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key)).map((key) => [key, product[key]]));
   for (const { rows } of groups) {
@@ -78704,8 +78706,11 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
     const keeper = rows.find((row) => !eligible(row)) ?? rows[0];
     const rootKeeper = keeper.parentId === null ? roots.get(keeper.id) : null;
     const before = targets.length;
+    const reasons = /* @__PURE__ */ new Set();
     for (const row of rows) {
-      if (isRedundantShopeeRoot(row)) targets.push(row.id);
+      const check = checkShopeeRoot(row);
+      if (check === "redundant") targets.push(row.id);
+      else if (check) reasons.add(check);
     }
     if (rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
       const key = signature({ ...rootKeeper, stock: 0 });
@@ -78713,9 +78718,13 @@ function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = p
         if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
       }
     }
-    if (rows.length - (targets.length - before) > 1) remainingGroups++;
+    if (rows.length - (targets.length - before) > 1) {
+      remainingGroups++;
+      if (!reasons.size) reasons.add("other");
+      for (const reason of reasons) blocked[reason]++;
+    }
   }
-  return { targets, totalGroups: groups.length, remainingGroups };
+  return { targets, totalGroups: groups.length, remainingGroups, blocked };
 }
 function planInventoryRowDelete(products, target) {
   let match2;
@@ -79294,7 +79303,8 @@ async function cleanupBulkInventoryOnDisk(revision, lookupPosIds) {
     revision: current.hash,
     totalGroups: current.plan.totalGroups,
     remainingGroups: current.plan.remainingGroups,
-    deleteCount: current.plan.targets.length
+    deleteCount: current.plan.targets.length,
+    blocked: current.plan.blocked
   };
   if (!revision) return { status: 200, ...result };
   if (revision !== current.hash) return { status: 409 };
