@@ -323,6 +323,25 @@ export default function ProductList({
     });
   };
 
+  const keepDuplicateRow = (group: InventorySkuGroup, keptRow: DuplicateSelection) => {
+    const normalizedSku = keptRow.sku.trim().replace(/\s+/g, ' ').toLowerCase();
+    setDuplicateReview(null);
+    setDuplicateSelection((previous) => {
+      const next = new Map(previous);
+      for (const row of group.rows) {
+        next.delete(duplicateSelectionKey(row));
+      }
+      for (const row of group.rows) {
+        if (row.id === keptRow.id && row.parentId === keptRow.parentId) continue;
+        const target = { id: row.id, parentId: row.parentId, sku: row.sku };
+        if (target.sku.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedSku) {
+          next.set(duplicateSelectionKey(target), target);
+        }
+      }
+      return next;
+    });
+  };
+
   const cleanupDuplicateSku = async (sku: string) => {
     if (deletingRef.current || !confirm(`Tự động dọn SKU ${sku}? Bản trong sản phẩm cha sẽ được giữ lại; chỉ bản độc lập dư mới bị xóa.`)) return;
     deletingRef.current = true;
@@ -1490,10 +1509,20 @@ export default function ProductList({
                             <p>{row.parentTitle ? `${row.parentTitle} — ` : ''}{row.modelName || row.title}</p>
                             <p className="break-all text-xs text-gray-500">Mã nội bộ: {row.id}{row.parentId ? ` · Cha: ${row.parentId}` : ''}{impact ? ` · Xóa dòng này sẽ xóa thêm${impact.slice(3)}` : ''}</p>
                           </div>
-                          <label className="flex shrink-0 items-center gap-2 text-sm text-rose-700">
-                            <input type="checkbox" disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} checked={duplicateSelection.has(duplicateSelectionKey(row))} onChange={() => toggleDuplicateRow(row)} />
-                            Chọn xóa
-                          </label>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null}
+                              className="rounded-lg border border-emerald-200 px-3 py-1 text-sm text-emerald-700 disabled:opacity-50"
+                              onClick={() => keepDuplicateRow({ sku, rows }, row)}
+                            >
+                              Giữ dòng này
+                            </button>
+                            <label className="flex items-center gap-2 text-sm text-rose-700">
+                              <input type="checkbox" disabled={bulkCleanupBusy || duplicateLoading || deleting || duplicateCleanupSku !== null} checked={duplicateSelection.has(duplicateSelectionKey(row))} onChange={() => toggleDuplicateRow(row)} />
+                              Chọn xóa
+                            </label>
+                          </div>
                           <button type="button" disabled={deleting || duplicateLoading || bulkCleanupBusy}
                             className="shrink-0 rounded-lg border border-rose-200 px-3 py-1 text-sm text-rose-700 disabled:opacity-50"
                             onClick={() => void deleteInventoryRow(row.id, {
