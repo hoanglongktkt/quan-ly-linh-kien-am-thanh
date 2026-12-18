@@ -35,7 +35,6 @@ import {
 } from "../../config/db.js";
 import DonHoanHuyModelImport from "../../models/DonHoanHuy.js";
 import { stringifyShopeeIdsDeep, toShopeeId } from "../../services/shopee/jsonBig.js";
-import { DUPLICATE_SCAN_LIMIT } from "../../utils/inventorySkuDuplicates.js";
 import {
   isProductsDiskMode,
   setProductsDiskAppRoot,
@@ -45,7 +44,6 @@ import {
   upsertProductsToDisk,
   deleteProductsByIdsFromDisk,
   mutateInventoryRowOnDisk,
-  mutateInventorySkuDuplicatesOnDisk,
   countProductsOnDisk,
   loadProductsPageFromDisk,
   stampInventorySortFields,
@@ -1243,56 +1241,6 @@ const SKU_INDEX_SELECT = {
   "data.children_models.title": 1,
   "data.children_models.name": 1,
 };
-
-export async function loadInventorySkuScanRows(limit: number): Promise<any[]> {
-  if (isProductsDiskMode()) return readProductsFromDisk();
-  requireMongo();
-  const docs = await ProductModel.find({})
-    .read("primary")
-    .select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 })
-    .sort({ _id: 1 })
-    .limit(limit + 1)
-    .maxTimeMS(5_000)
-    .lean();
-  // So sánh giới hạn trên số document thực tế, trước khi chuẩn hóa.
-  if (docs.length > limit) throw Object.assign(new Error("inventory_scan_limit"), { code: "INVENTORY_SCAN_LIMIT" });
-  return docsToProducts(docs);
-}
-
-export async function mutateInventorySkuDuplicatesInStore(
-  requestedSku: string,
-  plan: (rows: any[], requestedSku: string) => { revision?: string; targets?: Array<{ id: string }>; removed?: any[] } | null,
-): Promise<{ status: number; deleted: string[]; skipped: number }> {
-  if (isProductsDiskMode()) return mutateInventorySkuDuplicatesOnDisk(plan as any, requestedSku);
-  requireMongo();
-  const docs = await ProductModel.find({}).read("primary").select(SKU_INDEX_SELECT).sort({ _id: 1 }).limit(DUPLICATE_SCAN_LIMIT + 1).maxTimeMS(5_000).lean();
-  if (docs.length > DUPLICATE_SCAN_LIMIT) return { status: 422, deleted: [], skipped: 0 };
-  const rows = docsToProducts(docs);
-  const result = plan(rows, requestedSku);
-  if (!result) return { status: 422, deleted: [], skipped: 0 };
-  const targets = Array.isArray(result.targets) ? result.targets : [];
-  const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
-  if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
-  const docsById = new Map<string, any>();
-  for (const doc of docs) {
-    const key = String(doc.data?.id ?? doc._id);
-    if (docsById.has(key)) return { status: 409, deleted: [], skipped: 0 };
-    docsById.set(key, doc);
-  }
-  if ([...ids].some((id) => !docsById.has(id))) return { status: 409, deleted: [], skipped: 0 };
-  if ([...ids].some((id) => !docsById.get(id)?.data || Array.isArray(docsById.get(id).data.children) || Array.isArray(docsById.get(id).data.children_models))) return { status: 409, deleted: [], skipped: 0 };
-  const deleted: string[] = [];
-  const deletedDocIds = [];
-  for (const id of ids) {
-    const doc = docsById.get(id);
-    const removed = await ProductModel.deleteOne({ _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } }).maxTimeMS(5_000);
-    if (removed.deletedCount !== 1) return { status: 409, deleted: [], skipped: 0 };
-    deleted.push(id);
-    deletedDocIds.push(doc._id);
-  }
-  const remaining = await ProductModel.find({ _id: { $in: deletedDocIds } }).select({ _id: 1 }).limit(deletedDocIds.length + 1).maxTimeMS(5_000).lean();
-  return { status: remaining.length ? 503 : 200, deleted: remaining.length ? [] : deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
-}
 
 export async function mutateInventoryRowInStore(
   id: string,

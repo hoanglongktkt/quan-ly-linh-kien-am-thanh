@@ -25693,19 +25693,19 @@ var require_express2 = __commonJS({
 });
 
 // utils/appPaths.js
-function resolveAppRoot3() {
+function resolveAppRoot2() {
   const candidates = [
     process.env.PASSENGER_APP_ROOT,
     typeof __dirname !== "undefined" ? __dirname : "",
     process.cwd()
   ].map((c) => String(c || "").trim()).filter(Boolean);
   for (const candidate of candidates) {
-    const abs = import_path3.default.resolve(candidate);
-    if (import_fs3.default.existsSync(import_path3.default.join(abs, "server.cjs")) || import_fs3.default.existsSync(import_path3.default.join(abs, "data")) || import_fs3.default.existsSync(import_path3.default.join(abs, ".htaccess")) || import_fs3.default.existsSync(import_path3.default.join(abs, ".env"))) {
+    const abs = import_path2.default.resolve(candidate);
+    if (import_fs2.default.existsSync(import_path2.default.join(abs, "server.cjs")) || import_fs2.default.existsSync(import_path2.default.join(abs, "data")) || import_fs2.default.existsSync(import_path2.default.join(abs, ".htaccess")) || import_fs2.default.existsSync(import_path2.default.join(abs, ".env"))) {
       return abs;
     }
   }
-  return import_path3.default.resolve(candidates[0] || process.cwd());
+  return import_path2.default.resolve(candidates[0] || process.cwd());
 }
 function resolveAppBaseUrl() {
   const fromEnv = String(process.env.APP_URL || process.env.API_BASE_URL || "").trim();
@@ -25713,12 +25713,12 @@ function resolveAppBaseUrl() {
   if (process.env.NODE_ENV === "production") return PRODUCTION_APP_URL;
   return PRODUCTION_APP_URL;
 }
-var import_path3, import_fs3, PDF_DIR, PRODUCTION_APP_URL;
+var import_path2, import_fs2, PDF_DIR, PRODUCTION_APP_URL;
 var init_appPaths = __esm({
   "utils/appPaths.js"() {
-    import_path3 = __toESM(require("path"), 1);
-    import_fs3 = __toESM(require("fs"), 1);
-    PDF_DIR = import_path3.default.join(resolveAppRoot3(), "storage", "labels");
+    import_path2 = __toESM(require("path"), 1);
+    import_fs2 = __toESM(require("fs"), 1);
+    PDF_DIR = import_path2.default.join(resolveAppRoot2(), "storage", "labels");
     PRODUCTION_APP_URL = "https://quanly.linhkienamthanh.net";
   }
 });
@@ -59270,18 +59270,18 @@ async function consumeBody(data) {
     throw new FetchError(`Premature close of server response while trying to fetch ${data.url}`);
   }
 }
-var import_node_stream, import_node_util2, import_node_buffer, pipeline, INTERNALS, Body, clone, getNonSpecFormDataBoundary, extractContentType, getTotalBytes, writeToStream;
+var import_node_stream, import_node_util, import_node_buffer, pipeline, INTERNALS, Body, clone, getNonSpecFormDataBoundary, extractContentType, getTotalBytes, writeToStream;
 var init_body = __esm({
   "node_modules/node-fetch/src/body.js"() {
     import_node_stream = __toESM(require("node:stream"), 1);
-    import_node_util2 = require("node:util");
+    import_node_util = require("node:util");
     import_node_buffer = require("node:buffer");
     init_fetch_blob();
     init_esm_min();
     init_fetch_error();
     init_base();
     init_is();
-    pipeline = (0, import_node_util2.promisify)(import_node_stream.default.pipeline);
+    pipeline = (0, import_node_util.promisify)(import_node_stream.default.pipeline);
     INTERNALS = Symbol("Body internals");
     Body = class {
       constructor(body, {
@@ -59294,7 +59294,7 @@ var init_body = __esm({
           body = import_node_buffer.Buffer.from(body.toString());
         } else if (isBlob(body)) {
         } else if (import_node_buffer.Buffer.isBuffer(body)) {
-        } else if (import_node_util2.types.isAnyArrayBuffer(body)) {
+        } else if (import_node_util.types.isAnyArrayBuffer(body)) {
           body = import_node_buffer.Buffer.from(body);
         } else if (ArrayBuffer.isView(body)) {
           body = import_node_buffer.Buffer.from(body.buffer, body.byteOffset, body.byteLength);
@@ -59393,7 +59393,7 @@ var init_body = __esm({
         return consumeBody(this);
       }
     };
-    Body.prototype.buffer = (0, import_node_util2.deprecate)(Body.prototype.buffer, "Please use 'response.arrayBuffer()' instead of 'response.buffer()'", "node-fetch#buffer");
+    Body.prototype.buffer = (0, import_node_util.deprecate)(Body.prototype.buffer, "Please use 'response.arrayBuffer()' instead of 'response.buffer()'", "node-fetch#buffer");
     Object.defineProperties(Body.prototype, {
       body: { enumerable: true },
       bodyUsed: { enumerable: true },
@@ -59401,7 +59401,7 @@ var init_body = __esm({
       blob: { enumerable: true },
       json: { enumerable: true },
       text: { enumerable: true },
-      data: { get: (0, import_node_util2.deprecate)(
+      data: { get: (0, import_node_util.deprecate)(
         () => {
         },
         "data doesn't exist, use json(), text(), arrayBuffer(), or body instead",
@@ -59425,7 +59425,7 @@ var init_body = __esm({
       }
       return body;
     };
-    getNonSpecFormDataBoundary = (0, import_node_util2.deprecate)(
+    getNonSpecFormDataBoundary = (0, import_node_util.deprecate)(
       (body) => body.getBoundary(),
       "form-data doesn't follow the spec and requires special treatment. Use alternative package",
       "https://github.com/node-fetch/node-fetch/issues/1167"
@@ -59443,7 +59443,7 @@ var init_body = __esm({
       if (isBlob(body)) {
         return body.type || null;
       }
-      if (import_node_buffer.Buffer.isBuffer(body) || import_node_util2.types.isAnyArrayBuffer(body) || ArrayBuffer.isView(body)) {
+      if (import_node_buffer.Buffer.isBuffer(body) || import_node_util.types.isAnyArrayBuffer(body) || ArrayBuffer.isView(body)) {
         return null;
       }
       if (body instanceof FormData2) {
@@ -59502,10 +59502,10 @@ function fromRawHeaders(headers = []) {
     })
   );
 }
-var import_node_util3, import_node_http, validateHeaderName, validateHeaderValue, Headers2;
+var import_node_util2, import_node_http, validateHeaderName, validateHeaderValue, Headers2;
 var init_headers = __esm({
   "node_modules/node-fetch/src/headers.js"() {
-    import_node_util3 = require("node:util");
+    import_node_util2 = require("node:util");
     import_node_http = __toESM(require("node:http"), 1);
     validateHeaderName = typeof import_node_http.default.validateHeaderName === "function" ? import_node_http.default.validateHeaderName : (name) => {
       if (!/^[\^`\-\w!#$%&'*+.|~]+$/.test(name)) {
@@ -59536,7 +59536,7 @@ var init_headers = __esm({
             result.push(...values.map((value) => [name, value]));
           }
         } else if (init == null) {
-        } else if (typeof init === "object" && !import_node_util3.types.isBoxedPrimitive(init)) {
+        } else if (typeof init === "object" && !import_node_util2.types.isBoxedPrimitive(init)) {
           const method = init[Symbol.iterator];
           if (method == null) {
             result.push(...Object.entries(init));
@@ -59545,7 +59545,7 @@ var init_headers = __esm({
               throw new TypeError("Header pairs must be iterable");
             }
             result = [...init].map((pair) => {
-              if (typeof pair !== "object" || import_node_util3.types.isBoxedPrimitive(pair)) {
+              if (typeof pair !== "object" || import_node_util2.types.isBoxedPrimitive(pair)) {
                 throw new TypeError("Each header pair must be an iterable object");
               }
               return [...pair];
@@ -59972,11 +59972,11 @@ var init_referrer = __esm({
 });
 
 // node_modules/node-fetch/src/request.js
-var import_node_url, import_node_util4, INTERNALS3, isRequest, doBadDataWarn, Request2, getNodeRequestOptions;
+var import_node_url, import_node_util3, INTERNALS3, isRequest, doBadDataWarn, Request2, getNodeRequestOptions;
 var init_request = __esm({
   "node_modules/node-fetch/src/request.js"() {
     import_node_url = require("node:url");
-    import_node_util4 = require("node:util");
+    import_node_util3 = require("node:util");
     init_headers();
     init_body();
     init_is();
@@ -59986,7 +59986,7 @@ var init_request = __esm({
     isRequest = (object) => {
       return typeof object === "object" && typeof object[INTERNALS3] === "object";
     };
-    doBadDataWarn = (0, import_node_util4.deprecate)(
+    doBadDataWarn = (0, import_node_util3.deprecate)(
       () => {
       },
       ".data is not a valid RequestInit property, use .body instead",
@@ -60508,7 +60508,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID4 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID3 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -60781,7 +60781,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary = await randomUUID4();
+          const boundary = await randomUUID3();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary));
         } else if (shouldDirectlyPassData) {
@@ -70406,7 +70406,7 @@ var require_websocket = __commonJS({
     var http4 = require("http");
     var net = require("net");
     var tls = require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash6 } = require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash4 } = require("crypto");
     var { Duplex, Readable: Readable3 } = require("stream");
     var { URL: URL2 } = require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -71074,7 +71074,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest2 = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest2 = createHash4("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -71443,7 +71443,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter2 = require("events");
     var http4 = require("http");
     var { Duplex } = require("stream");
-    var { createHash: createHash6 } = require("crypto");
+    var { createHash: createHash4 } = require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -71750,7 +71750,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest2 = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest2 = createHash4("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -73875,7 +73875,7 @@ var init_auth2 = __esm({
     import_fs19 = __toESM(require("fs"), 1);
     import_path19 = __toESM(require("path"), 1);
     init_appPaths();
-    APP_ROOT9 = resolveAppRoot3();
+    APP_ROOT9 = resolveAppRoot2();
     APP_BASE_URL3 = resolveAppBaseUrl();
     TIKTOK_TOKENS_PATH = import_path19.default.resolve(APP_ROOT9, "data", "tiktok_tokens.json");
     CHANNEL_SETTINGS_PATH2 = import_path19.default.resolve(APP_ROOT9, "data", "channel_settings.json");
@@ -78568,417 +78568,17 @@ function extractShopeeWebhookRawStatus(payload) {
 var import_express33 = __toESM(require_express2(), 1);
 
 // src/db/productsDiskStore.ts
-var import_fs2 = __toESM(require("fs"), 1);
-var import_path2 = __toESM(require("path"), 1);
-var import_node_crypto3 = require("node:crypto");
-
-// utils/inventorySkuDuplicates.js
-var import_node_crypto = require("node:crypto");
-var import_node_util = require("node:util");
-var skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-var rowId = (row) => String(row?.id ?? "").trim();
-function childLists(row) {
-  return [row.children, row.children_models].filter(Array.isArray);
-}
-var DUPLICATE_SCAN_LIMIT = 3e4;
-function findInventorySkuDuplicates(products) {
-  const bySku = /* @__PURE__ */ new Map();
-  let scanned = 0;
-  const deadline = Date.now() + 2e3;
-  const add = (row, parent = null) => {
-    if (++scanned > 15e4 || Date.now() > deadline) return false;
-    const sku = skuKey(row?.sku);
-    const id = rowId(row);
-    if (!sku || !id) return true;
-    const bucket = bySku.get(sku) ?? [];
-    bucket.push({
-      id,
-      parentId: parent ? rowId(parent) : null,
-      sku: String(row.sku),
-      title: String(row.title || row.name || parent?.title || ""),
-      parentTitle: parent ? String(parent.title || parent.name || "") : null,
-      modelName: String(row.modelName || ""),
-      removesParent: parent ? childLists(parent).every((list) => !list.length || list.length === 1 && rowId(list[0]) === id) : false,
-      variantCount: parent ? 0 : Math.max(0, ...childLists(row).map((list) => list.length))
-    });
-    bySku.set(sku, bucket);
-    return true;
-  };
-  if (products.length > DUPLICATE_SCAN_LIMIT) return null;
-  for (const product of products) {
-    if (!add(product)) return null;
-    const mirrored = /* @__PURE__ */ new Set();
-    for (const [index, list] of childLists(product).entries()) {
-      for (const child of list) {
-        if (Date.now() > deadline) return null;
-        const key = JSON.stringify([rowId(child), skuKey(child?.sku)]);
-        if (index > 0 && mirrored.has(key)) continue;
-        if (!add(child, product)) return null;
-        if (index === 0) mirrored.add(key);
-      }
-    }
-  }
-  const groups = [];
-  for (const [sku, rows] of bySku) {
-    if (rows.length >= 2) groups.push({ sku, rows });
-  }
-  return groups;
-}
-function paginateInventorySkuDuplicates(groups, requestedPage, pageSize = 100) {
-  const totalRows = groups.reduce((total, group) => total + group.rows.length, 0);
-  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
-  const page = Math.min(requestedPage, totalPages);
-  const start = (page - 1) * pageSize;
-  const end = start + pageSize;
-  let offset = 0;
-  const pageGroups = [];
-  for (const { sku, rows } of groups) {
-    if (offset >= end) break;
-    if (offset + rows.length > start) {
-      pageGroups.push({ sku, totalRows: rows.length, rows: rows.slice(Math.max(0, start - offset), end - offset) });
-    }
-    offset += rows.length;
-  }
-  return { groups: pageGroups, totalGroups: groups.length, totalRows, page, totalPages };
-}
-function planInventorySkuDuplicateCleanup(products, requestedSku) {
-  const groups = findInventorySkuDuplicates(products);
-  if (!groups) return null;
-  const group = groups.find(({ sku }) => sku === skuKey(requestedSku));
-  const rows = group?.rows ?? [];
-  const nested = rows.filter((row) => row.parentId !== null);
-  const candidates = rows.filter((row) => row.parentId === null && row.variantCount === 0);
-  const counts = /* @__PURE__ */ new Map();
-  for (const product of products) counts.set(rowId(product), (counts.get(rowId(product)) ?? 0) + 1);
-  const targets = (nested.length ? candidates : candidates.slice(1)).filter(({ id }) => counts.get(id) === 1).slice(0, 50);
-  const ids = new Set(targets.map(({ id }) => id));
-  const removed = products.filter((product) => ids.has(rowId(product)));
-  const keptCount = nested.length ? 1 : Number(candidates.length > 0);
-  const revision = (0, import_node_crypto.createHash)("sha256").update(JSON.stringify([rows, targets])).digest("hex");
-  return { revision, targets, removed, skipped: Math.max(0, rows.length - targets.length - keptCount) };
-}
-function planBulkInventorySkuCleanup(products, protectedIds, protectedPosIds = protectedIds, scope2) {
-  const groups = findInventorySkuDuplicates(products);
-  if (!groups) return null;
-  const counts = /* @__PURE__ */ new Map();
-  const roots = /* @__PURE__ */ new Map();
-  const rootCounts = /* @__PURE__ */ new Map();
-  const childrenById = /* @__PURE__ */ new Map();
-  const count = (row) => counts.set(rowId(row), (counts.get(rowId(row)) ?? 0) + 1);
-  for (const product of products) {
-    const id = rowId(product);
-    count(product);
-    roots.set(id, product);
-    rootCounts.set(id, (rootCounts.get(id) ?? 0) + 1);
-    for (const [listIndex, list] of childLists(product).entries()) {
-      for (const child of list) {
-        count(child);
-        const childId = rowId(child);
-        const hits = childrenById.get(childId) ?? [];
-        hits.push({ child, parent: product, listIndex });
-        childrenById.set(childId, hits);
-      }
-    }
-  }
-  const comparableModel = (row) => Object.fromEntries(Object.entries(row).filter(([key, value]) => !["sku", "title", "name", "modelName", "createdAt", "updatedAt", "lastSynced"].includes(key) && !(["children", "children_models"].includes(key) && Array.isArray(value) && value.length === 0)));
-  const checkShopeeRoot = ({ id, sku, parentId, variantCount }) => {
-    const model = /^shopee-item-(\d+)-model-(\d+)$/.exec(id);
-    const hits = childrenById.get(id) ?? [];
-    if (!model || parentId !== null || !hits.length) return null;
-    const parent = hits[0].parent;
-    const expectedParent = `shopee-item-${model[1]}`;
-    const root = roots.get(id);
-    if (variantCount || rootCounts.get(id) !== 1 || rowId(parent) !== expectedParent || rootCounts.get(expectedParent) !== 1 || hits.length > 2 || new Set(hits.map((hit) => hit.listIndex)).size !== hits.length || ["models", "variations"].some((key) => root[key]?.length) || hits.some(({ child, parent: owner }) => owner !== parent || skuKey(child.sku) !== skuKey(sku))) return "identity";
-    if (protectedPosIds.has(id) || Object.keys(root).some((key) => /reserv|allocat/i.test(key) && Boolean(root[key]))) return "pos";
-    if (!Number.isFinite(root.stock) || root.stock < 0 || hits.some(({ child }) => ["stock", "total_stock", "sellingPrice", "importPrice"].some((key) => !(0, import_node_util.isDeepStrictEqual)(child[key], root[key])))) return "stockOrPrice";
-    const fields = comparableModel(root);
-    return hits.every(({ child }) => (0, import_node_util.isDeepStrictEqual)(comparableModel(child), fields)) ? "redundant" : "differentData";
-  };
-  const targets = [];
-  const blocked = { identity: 0, pos: 0, stockOrPrice: 0, differentData: 0, other: 0 };
-  let remainingGroups = 0;
-  const signature = (product) => JSON.stringify(Object.keys(product).sort().filter((key) => !["id", "sku", "createdAt", "updatedAt"].includes(key)).map((key) => [key, product[key]]));
-  for (const { rows } of groups) {
-    const scopedShopeeOnly = scope2 === "shopee-standalone-with-parent";
-    const allStandalone = scope2 === "all-standalone-duplicates";
-    const eligible = ({ id, parentId, variantCount }) => {
-      const product = roots.get(id);
-      return parentId === null && variantCount === 0 && counts.get(id) === 1 && !protectedIds.has(id) && product.stock === 0 && (product.total_stock == null || product.total_stock === 0) && !Object.keys(product).some((key) => /shopee|tiktok|woo|channel|reserv|allocat|mapping|linked/i.test(key) && (Array.isArray(product[key]) ? product[key].length > 0 : Boolean(product[key])));
-    };
-    if (scopedShopeeOnly && !rows.some((row) => checkShopeeRoot(row))) continue;
-    const nestedRows = rows.filter((row) => row.parentId !== null);
-    const standaloneRows = rows.filter((row) => row.parentId === null && row.variantCount === 0);
-    const keeper = allStandalone ? standaloneRows.find((row) => eligible(row)) ?? standaloneRows.find((row) => !eligible(row)) ?? standaloneRows[0] : rows.find((row) => !eligible(row)) ?? rows[0];
-    const rootKeeper = keeper && keeper.parentId === null ? roots.get(keeper.id) : null;
-    const before = targets.length;
-    const reasons = /* @__PURE__ */ new Set();
-    if (!allStandalone) {
-      for (const row of rows) {
-        const check = checkShopeeRoot(row);
-        if (check === "redundant") targets.push(row.id);
-        else if (check) reasons.add(check);
-      }
-    }
-    if (allStandalone && keeper && rootKeeper) {
-      for (const row of standaloneRows) {
-        if (row !== keeper && eligible(row)) targets.push(row.id);
-      }
-    } else if (!scopedShopeeOnly && rootKeeper && !keeper.variantCount && counts.get(keeper.id) === 1) {
-      const key = signature({ ...rootKeeper, stock: 0 });
-      for (const row of rows) {
-        if (row !== keeper && eligible(row) && signature(roots.get(row.id)) === key) targets.push(row.id);
-      }
-    }
-    if (rows.length - (targets.length - before) > 1) {
-      remainingGroups++;
-      if (!reasons.size) reasons.add("other");
-      for (const reason of reasons) blocked[reason]++;
-    }
-  }
-  return { targets, totalGroups: groups.length, remainingGroups, blocked };
-}
-var inventoryDuplicateSelectionKey = ({ sku, id, parentId }) => JSON.stringify([skuKey(sku), parentId, id]);
-var INVENTORY_DUPLICATE_SELECTION_LIMIT = 5e3;
-function planInventoryDuplicateSelection(products, selection, posIds, linkedIds) {
-  const groups = findInventorySkuDuplicates(products);
-  if (!groups) return { status: 422 };
-  const roots = /* @__PURE__ */ new Map();
-  const positions = /* @__PURE__ */ new Map();
-  const add = (row, parent, field) => {
-    const id = rowId(row);
-    const hits = positions.get(id) ?? [];
-    hits.push({ row, parent, field });
-    positions.set(id, hits);
-  };
-  for (const root of products) {
-    const id = rowId(root);
-    roots.set(id, (roots.get(id) ?? 0) + 1);
-    add(root, null, null);
-    for (const field of ["children", "children_models"]) {
-      if (Array.isArray(root[field])) for (const child of root[field]) add(child, root, field);
-    }
-  }
-  const resolve = (entry) => {
-    const hits = positions.get(entry.id) ?? [];
-    const rootHits = hits.filter(({ parent }) => !parent);
-    const childHits = hits.filter(({ parent }) => parent);
-    const childOwner = childHits[0]?.parent;
-    const validChild = childOwner && roots.get(rowId(childOwner)) === 1 && childHits.every(({ parent, row }) => parent === childOwner && skuKey(row.sku) === skuKey(entry.sku)) && new Set(childHits.map(({ field }) => field)).size === childHits.length;
-    const model = /^shopee-item-(\d+)-model-\d+$/.exec(entry.id);
-    const sameModel = rootHits.length === 1 && validChild && model && rowId(childOwner) === `shopee-item-${model[1]}` && skuKey(rootHits[0].row.sku) === skuKey(entry.sku);
-    const match2 = entry.parentId === null ? rootHits.length === 1 && (!childHits.length || sameModel) && rootHits[0] : validChild && rowId(childOwner) === entry.parentId && !rootHits.length && childHits[0];
-    if (!match2 || skuKey(match2.row.sku) !== skuKey(entry.sku)) return { reason: "Kh\xF4ng x\xE1c \u0111\u1ECBnh \u0111\u01B0\u1EE3c duy nh\u1EA5t d\xF2ng c\u1EA7n x\xF3a." };
-    if (entry.variantCount || !match2.parent && ["models", "variations"].some((field) => match2.row[field]?.length)) {
-      return { reason: "D\xF2ng n\xE0y l\xE0 s\u1EA3n ph\u1EA9m cha c\xF3 ph\xE2n lo\u1EA1i." };
-    }
-    if (posIds.has(entry.id) || entry.parentId && posIds.has(entry.parentId) || (match2.parent ? childHits : [match2]).some(({ row }) => Object.keys(row).some((key) => /reserv|allocat/i.test(key) && Boolean(row[key])))) return { reason: "C\xF3 tham chi\u1EBFu ho\u1EB7c gi\u1EEF ch\u1ED7 POS." };
-    return { ...match2, mappingRisk: linkedIds.has(entry.id) && !sameModel };
-  };
-  if (!selection) {
-    const targets = [];
-    for (const { rows } of groups) {
-      const candidates = rows.map((row) => ({ row, match: resolve(row) }));
-      const keepers = candidates.filter(({ row, match: match2 }) => row.parentId !== null || match2.reason || match2.mappingRisk);
-      const keeper = keepers.length === 1 ? keepers[0] : keepers.length === 0 ? candidates[0] : null;
-      if (!keeper) continue;
-      for (const candidate of candidates) {
-        if (candidate !== keeper && candidate.row.parentId === null && !candidate.match.reason) {
-          const { id, parentId, sku } = candidate.row;
-          targets.push({ id, parentId, sku });
-        }
-      }
-    }
-    return targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT ? { status: 422 } : { status: 200, targets };
-  }
-  const pending = new Set(selection.map(inventoryDuplicateSelectionKey));
-  if (pending.size !== selection.length) return { status: 409, message: "Danh s\xE1ch ch\u1EE9a d\xF2ng ch\u1ECDn l\u1EB7p." };
-  const rootDeletes = /* @__PURE__ */ new Set();
-  const childDeletes = /* @__PURE__ */ new Map();
-  const review = [];
-  const describe = (entry) => {
-    const hits = positions.get(entry.id) ?? [];
-    const row = hits.find(({ parent, row: row2 }) => (parent ? rowId(parent) : null) === entry.parentId && skuKey(row2.sku) === skuKey(entry.sku))?.row;
-    return { ...entry, stock: row?.stock, sellingPrice: row?.sellingPrice, importPrice: row?.importPrice };
-  };
-  for (const { sku, rows } of groups) {
-    const chosen = [];
-    const kept = [];
-    for (const entry of rows) {
-      if (!pending.delete(inventoryDuplicateSelectionKey(entry))) {
-        kept.push(entry);
-        continue;
-      }
-      const match2 = resolve(entry);
-      if (match2.reason) return { status: 409, message: `SKU ${sku}: ${match2.reason} B\u1ECF ch\u1ECDn d\xF2ng n\xE0y v\xE0 th\u1EED l\u1EA1i.` };
-      if (match2.parent) {
-        const ids = childDeletes.get(match2.parent) ?? /* @__PURE__ */ new Set();
-        ids.add(entry.id);
-        childDeletes.set(match2.parent, ids);
-      } else rootDeletes.add(match2.row);
-      chosen.push({ ...describe(entry), mappingRisk: match2.mappingRisk });
-    }
-    if (!chosen.length) continue;
-    if (!kept.length) return { status: 409, message: `SKU ${sku}: ph\u1EA3i gi\u1EEF l\u1EA1i \xEDt nh\u1EA5t m\u1ED9t d\xF2ng.` };
-    review.push({ sku, chosen, kept: kept.map(describe) });
-  }
-  if (pending.size) return { status: 409, message: "C\xF3 d\xF2ng \u0111\xE3 ch\u1ECDn kh\xF4ng c\xF2n n\u1EB1m trong nh\xF3m SKU tr\xF9ng. H\xE3y t\u1EA3i l\u1EA1i danh s\xE1ch." };
-  const originals = [];
-  const next = [];
-  for (const [index, product] of products.entries()) {
-    const children = childDeletes.get(product);
-    if (!children && !rootDeletes.has(product)) {
-      next.push(product);
-      continue;
-    }
-    originals.push({ index, product });
-    if (!children) continue;
-    const updated = { ...product };
-    for (const field of ["children", "children_models"]) {
-      if (Array.isArray(product[field])) updated[field] = product[field].filter((child) => !children.has(rowId(child)));
-    }
-    const remaining = childLists(updated).find((list) => list.length);
-    if (!remaining) return { status: 409, message: `S\u1EA3n ph\u1EA9m ${rowId(product)} ph\u1EA3i gi\u1EEF l\u1EA1i \xEDt nh\u1EA5t m\u1ED9t ph\xE2n lo\u1EA1i.` };
-    updated.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
-    next.push(updated);
-  }
-  return { status: 200, next, originals, review };
-}
-function planInventoryRowDelete(products, target) {
-  let match2;
-  for (const product2 of products) {
-    const lists = childLists(product2);
-    const hits = lists.map((list) => list.filter((child2) => rowId(child2) === target.id));
-    const root2 = rowId(product2) === target.id;
-    const child = hits.find((list) => list.length)?.[0];
-    if (!root2 && !child) continue;
-    if (match2 || root2 && child || hits.some((list) => list.length > 1)) return { status: 409 };
-    if (child && hits.some((list) => list.some((copy) => skuKey(copy.sku) !== skuKey(child.sku)))) {
-      return { status: 409 };
-    }
-    match2 = { product: product2, row: root2 ? product2 : child, root: root2 };
-  }
-  if (!match2) return { status: 404 };
-  const { product, row, root } = match2;
-  if (target.parentId !== void 0 && target.parentId !== (root ? null : rowId(product))) return { status: 409 };
-  if (target.expectedSku !== void 0 && skuKey(row.sku) !== skuKey(target.expectedSku)) return { status: 409 };
-  let next = null;
-  if (!root) {
-    next = { ...product };
-    for (const field of ["children", "children_models"]) {
-      if (Array.isArray(next[field])) next[field] = next[field].filter((child) => rowId(child) !== target.id);
-    }
-    const remaining = childLists(next).find((list) => list.length);
-    if (!remaining) next = null;
-    else next.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
-  }
-  if (target.removesParent !== void 0 && target.removesParent !== (!root && next === null)) return { status: 409 };
-  if (target.variantCount !== void 0 && root && target.variantCount !== Math.max(0, ...childLists(product).map((list) => list.length))) {
-    return { status: 409 };
-  }
-  return { status: 200, before: product, next };
-}
-
-// src/db/channelListingsDiskStore.ts
 var import_fs = __toESM(require("fs"), 1);
 var import_path = __toESM(require("path"), 1);
-var appRootResolved = "";
-var listingsCache = null;
-var writeChain = Promise.resolve();
-function setChannelListingsDiskAppRoot(appRoot) {
-  appRootResolved = String(appRoot || "").trim();
-}
-function resolveAppRoot() {
-  if (appRootResolved) return appRootResolved;
-  return process.cwd();
-}
-function getChannelListingsDiskPath() {
-  return import_path.default.join(resolveAppRoot(), "data", "channel_listings.json");
-}
-function ensureDataDir() {
-  const dir = import_path.default.dirname(getChannelListingsDiskPath());
-  if (!import_fs.default.existsSync(dir)) import_fs.default.mkdirSync(dir, { recursive: true });
-}
-function normalizeListing(row) {
-  if (!row || typeof row !== "object") return null;
-  const id = String(row.id || "").trim();
-  if (!id) return null;
-  return { ...row, id };
-}
-function readChannelListingsFromDisk() {
-  const file = getChannelListingsDiskPath();
-  if (!import_fs.default.existsSync(file)) {
-    listingsCache = { mtimeMs: 0, listings: [] };
-    return [];
-  }
-  const st = import_fs.default.statSync(file);
-  if (listingsCache && listingsCache.mtimeMs === st.mtimeMs) {
-    return listingsCache.listings;
-  }
-  try {
-    const raw = import_fs.default.readFileSync(file, "utf-8");
-    const parsed = raw.trim() ? JSON.parse(raw) : [];
-    const listings = (Array.isArray(parsed) ? parsed : []).map(normalizeListing).filter(Boolean);
-    listingsCache = { mtimeMs: st.mtimeMs, listings };
-    return listings;
-  } catch (err) {
-    console.error(
-      "[Listings Disk] \u0110\u1ECDc channel_listings.json th\u1EA5t b\u1EA1i:",
-      err?.message || err
-    );
-    throw err instanceof Error ? err : new Error(String(err));
-  }
-}
-function writeChannelListingsToDiskSync(listings) {
-  ensureDataDir();
-  const file = getChannelListingsDiskPath();
-  const list = (Array.isArray(listings) ? listings : []).map(normalizeListing).filter(Boolean);
-  const tmp = `${file}.tmp.${process.pid}`;
-  import_fs.default.writeFileSync(tmp, JSON.stringify(list), "utf-8");
-  import_fs.default.renameSync(tmp, file);
-  try {
-    const st = import_fs.default.statSync(file);
-    listingsCache = { mtimeMs: st.mtimeMs, listings: list };
-  } catch {
-    listingsCache = { mtimeMs: Date.now(), listings: list };
-  }
-  console.log(`[Listings Disk] WRITE OK \u2014 path=${file} count=${list.length}`);
-}
-async function saveChannelListingsToDisk(listings) {
-  const run = writeChain.then(() => {
-    writeChannelListingsToDiskSync(listings);
-  });
-  writeChain = run.catch(() => void 0);
-  await run;
-}
-async function upsertChannelListingsToDisk(rows) {
-  const incoming = (Array.isArray(rows) ? rows : []).map(normalizeListing).filter(Boolean);
-  if (incoming.length === 0) return 0;
-  const current = readChannelListingsFromDisk();
-  const byId = new Map(current.map((r2) => [String(r2.id), r2]));
-  for (const row of incoming) {
-    byId.set(String(row.id), { ...byId.get(String(row.id)), ...row, id: row.id });
-  }
-  await saveChannelListingsToDisk([...byId.values()]);
-  return incoming.length;
-}
-async function upsertChannelListingToDisk(row) {
-  const safe = normalizeListing(row);
-  if (!safe) throw new Error("upsertChannelListing(disk): thi\u1EBFu id");
-  await upsertChannelListingsToDisk([safe]);
-  return safe;
-}
-function countChannelListingsOnDisk() {
-  return readChannelListingsFromDisk().length;
-}
 
 // utils/importBatchFiles.js
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
-var import_node_crypto2 = __toESM(require("node:crypto"), 1);
+var import_node_crypto = __toESM(require("node:crypto"), 1);
 var JOURNAL = ".import-batch-journal.json";
 var TARGETS = /* @__PURE__ */ new Set(["products.json", "imports.json", "suppliers.json"]);
 var POS_TARGETS = /* @__PURE__ */ new Set(["products.json", "pos-stock-edits.json"]);
-var digest = (text2) => import_node_crypto2.default.createHash("sha256").update(text2).digest("hex");
+var digest = (text2) => import_node_crypto.default.createHash("sha256").update(text2).digest("hex");
 function withImportBatchFileLock(dataDir, work) {
   import_node_fs.default.mkdirSync(dataDir, { recursive: true });
   const lockPath = import_node_path.default.join(dataDir, ".import-batch.lock");
@@ -79065,7 +78665,7 @@ function commitPosStockEditFiles(dataDir, values) {
 function commitInventoryFiles(dataDir, values, targets, version) {
   import_node_fs.default.mkdirSync(dataDir, { recursive: true });
   recoverImportBatchFiles(dataDir);
-  const id = import_node_crypto2.default.randomUUID();
+  const id = import_node_crypto.default.randomUUID();
   const journalPath = import_node_path.default.join(dataDir, JOURNAL);
   const journalTemp = import_node_path.default.join(dataDir, `.import-${id}-journal.tmp`);
   const files = [];
@@ -79256,23 +78856,23 @@ function isProductsDiskMode() {
   }
   return v === "disk" || v === "json" || v === "file" || v === "1" || v === "true" || v === "on";
 }
-var appRootResolved2 = "";
+var appRootResolved = "";
 var productsCache = null;
-var writeChain2 = Promise.resolve();
+var writeChain = Promise.resolve();
 function setProductsDiskAppRoot(appRoot) {
-  appRootResolved2 = String(appRoot || "").trim();
+  appRootResolved = String(appRoot || "").trim();
   productsCache = null;
 }
-function resolveAppRoot2() {
-  if (appRootResolved2) return appRootResolved2;
+function resolveAppRoot() {
+  if (appRootResolved) return appRootResolved;
   return process.cwd();
 }
 function getProductsDiskPath() {
-  return import_path2.default.join(resolveAppRoot2(), "data", "products.json");
+  return import_path.default.join(resolveAppRoot(), "data", "products.json");
 }
-function ensureDataDir2() {
-  const dir = import_path2.default.dirname(getProductsDiskPath());
-  if (!import_fs2.default.existsSync(dir)) import_fs2.default.mkdirSync(dir, { recursive: true });
+function ensureDataDir() {
+  const dir = import_path.default.dirname(getProductsDiskPath());
+  if (!import_fs.default.existsSync(dir)) import_fs.default.mkdirSync(dir, { recursive: true });
 }
 function normalizeProduct(p) {
   if (!p || typeof p !== "object") return null;
@@ -79296,17 +78896,17 @@ function inheritShopeeLinkFromParent(child, parent) {
 }
 function readProductsFromDisk() {
   const file = getProductsDiskPath();
-  if (recoverImportBatchFiles(import_path2.default.dirname(file))) productsCache = null;
-  if (!import_fs2.default.existsSync(file)) {
+  if (recoverImportBatchFiles(import_path.default.dirname(file))) productsCache = null;
+  if (!import_fs.default.existsSync(file)) {
     productsCache = { mtimeMs: 0, products: [] };
     return [];
   }
-  const st = import_fs2.default.statSync(file);
+  const st = import_fs.default.statSync(file);
   if (productsCache && productsCache.mtimeMs === st.mtimeMs) {
     return productsCache.products;
   }
   try {
-    const raw = import_fs2.default.readFileSync(file, "utf-8");
+    const raw = import_fs.default.readFileSync(file, "utf-8");
     const parsed = raw.trim() ? JSON.parse(raw) : [];
     const products = (Array.isArray(parsed) ? parsed : []).map(normalizeProduct).filter(Boolean);
     productsCache = { mtimeMs: st.mtimeMs, products };
@@ -79317,14 +78917,14 @@ function readProductsFromDisk() {
   }
 }
 function writeProductsToDiskSync(products) {
-  ensureDataDir2();
+  ensureDataDir();
   const file = getProductsDiskPath();
   const list = (Array.isArray(products) ? products : []).map(normalizeProduct).filter(Boolean).map((p) => stampInventorySortFields(p));
   const tmp = `${file}.tmp.${process.pid}`;
-  import_fs2.default.writeFileSync(tmp, JSON.stringify(list), "utf-8");
-  import_fs2.default.renameSync(tmp, file);
+  import_fs.default.writeFileSync(tmp, JSON.stringify(list), "utf-8");
+  import_fs.default.renameSync(tmp, file);
   try {
-    const st = import_fs2.default.statSync(file);
+    const st = import_fs.default.statSync(file);
     productsCache = { mtimeMs: st.mtimeMs, products: list };
   } catch {
     productsCache = { mtimeMs: Date.now(), products: list };
@@ -79332,17 +78932,17 @@ function writeProductsToDiskSync(products) {
   console.log(`[Products Disk] WRITE OK \u2014 path=${file} count=${list.length}`);
 }
 async function saveProductsToDisk(products) {
-  const run = writeChain2.then(() => {
+  const run = writeChain.then(() => {
     writeProductsToDiskSync(products);
   });
-  writeChain2 = run.catch(() => void 0);
+  writeChain = run.catch(() => void 0);
   await run;
 }
 async function withProductsDiskImportBatch(work) {
-  const run = writeChain2.then(() => withImportBatchFileLock(import_path2.default.dirname(getProductsDiskPath()), () => work(readProductsFromDisk(), (products, imports, suppliers) => {
+  const run = writeChain.then(() => withImportBatchFileLock(import_path.default.dirname(getProductsDiskPath()), () => work(readProductsFromDisk(), (products, imports, suppliers) => {
     const list = products.map(normalizeProduct).filter(Boolean).map(stampInventorySortFields);
     try {
-      commitImportBatchFiles(import_path2.default.dirname(getProductsDiskPath()), {
+      commitImportBatchFiles(import_path.default.dirname(getProductsDiskPath()), {
         "products.json": list,
         "imports.json": imports,
         "suppliers.json": suppliers
@@ -79351,160 +78951,11 @@ async function withProductsDiskImportBatch(work) {
       productsCache = null;
     }
   })));
-  writeChain2 = run.then(() => void 0, () => void 0);
-  return run;
-}
-function mutateInventorySkuDuplicatesOnDisk(plan, requestedSku) {
-  const run = writeChain2.then(() => withImportBatchFileLock(import_path2.default.dirname(getProductsDiskPath()), () => {
-    productsCache = null;
-    const rows = readProductsFromDisk();
-    const result = plan(rows, requestedSku);
-    if (!result) return { status: 422, deleted: [], skipped: 0 };
-    const targets = Array.isArray(result.targets) ? result.targets : [];
-    const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
-    if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
-    const deleted = [];
-    const next = rows.filter((product) => {
-      const id = String(product?.id || "").trim();
-      if (!ids.has(id)) return true;
-      deleted.push(id);
-      return false;
-    });
-    if (deleted.length !== ids.size) return { status: 409, deleted: [], skipped: 0 };
-    writeProductsToDiskSync(next);
-    productsCache = null;
-    const remaining = new Set(readProductsFromDisk().map((product) => String(product?.id || "").trim()));
-    if (deleted.some((id) => remaining.has(id))) return { status: 503, deleted: [], skipped: 0 };
-    return { status: 200, deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
-  }));
-  writeChain2 = run.then(() => void 0, () => void 0);
-  return run;
-}
-function readCleanupArray(file, optional = false) {
-  try {
-    const rows = JSON.parse(import_fs2.default.readFileSync(file, "utf8"));
-    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
-      throw new Error("inventory_cleanup_invalid_snapshot");
-    }
-    return rows;
-  } catch (error) {
-    if (optional && error.code === "ENOENT") return [];
-    throw error;
-  }
-}
-async function cleanupBulkInventoryOnDisk(revision, lookupPosIds, scope2) {
-  const file = getProductsDiskPath();
-  const dir = import_path2.default.dirname(file);
-  const snapshot = (protectedPosIds) => {
-    if (import_fs2.default.existsSync(import_path2.default.join(dir, ".import-batch-journal.json"))) throw new Error("inventory_cleanup_pending_journal");
-    const rows = readCleanupArray(file, true);
-    const listings = readCleanupArray(getChannelListingsDiskPath(), true).concat(readCleanupArray(import_path2.default.join(dir, "product_listings.json"), true));
-    const protectedIds = new Set(protectedPosIds);
-    for (const listing of listings) {
-      for (const id of [listing.linkedProductId, listing.linkedProduct?.id]) {
-        if (id != null) protectedIds.add(String(id).trim());
-      }
-    }
-    const plan = planBulkInventorySkuCleanup(rows, protectedIds, protectedPosIds, scope2);
-    if (!plan) return null;
-    const hash2 = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([rows, plan.targets])).digest("hex");
-    return { rows, plan, hash: hash2 };
-  };
-  const initial = snapshot(/* @__PURE__ */ new Set());
-  if (!initial) return { status: 422 };
-  const posIds = initial.plan.targets.length ? await lookupPosIds(initial.rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)) : /* @__PURE__ */ new Set();
-  const current = snapshot(posIds);
-  if (!current) return { status: 422 };
-  if (initial.hash !== snapshot(/* @__PURE__ */ new Set())?.hash) return { status: 409 };
-  const result = {
-    revision: current.hash,
-    totalGroups: current.plan.totalGroups,
-    remainingGroups: current.plan.remainingGroups,
-    deleteCount: current.plan.targets.length,
-    blocked: current.plan.blocked
-  };
-  if (!revision) return { status: 200, ...result };
-  if (revision !== current.hash) return { status: 409 };
-  if (!result.deleteCount) return { status: 200, ...result, deletedCount: 0 };
-  const run = writeChain2.then(() => withImportBatchFileLock(dir, () => {
-    const fresh = snapshot(posIds);
-    if (!fresh || fresh.hash !== revision) return { status: 409 };
-    const ids = new Set(fresh.plan.targets);
-    const removed = fresh.rows.flatMap((row, index) => ids.has(String(row.id).trim()) ? [{ row, index }] : []);
-    if (removed.length !== ids.size) return { status: 409 };
-    const batchId = (0, import_node_crypto3.randomUUID)();
-    const backupDir = import_path2.default.join(dir, "inventory-cleanup-backups");
-    import_fs2.default.mkdirSync(backupDir, { recursive: true });
-    import_fs2.default.writeFileSync(
-      import_path2.default.join(backupDir, `${batchId}.json`),
-      JSON.stringify({ revision, removed }),
-      { flag: "wx", mode: 384, flush: true }
-    );
-    const temp = `${file}.cleanup-${batchId}.tmp`;
-    import_fs2.default.writeFileSync(
-      temp,
-      JSON.stringify(fresh.rows.filter((row) => !ids.has(String(row.id).trim()))),
-      { flag: "wx", flush: true }
-    );
-    import_fs2.default.renameSync(temp, file);
-    productsCache = null;
-    return { status: 200, ...result, deletedCount: removed.length, batchId };
-  }));
-  writeChain2 = run.then(() => void 0, () => void 0);
-  return run;
-}
-async function cleanupInventorySelectionOnDisk(targets, revision, actor, lookupPosIds) {
-  const file = getProductsDiskPath();
-  const dir = import_path2.default.dirname(file);
-  const snapshot = () => {
-    if (import_fs2.default.existsSync(import_path2.default.join(dir, ".import-batch-journal.json"))) throw new Error("inventory_cleanup_pending_journal");
-    const rows = readCleanupArray(file, true);
-    const listings = readCleanupArray(getChannelListingsDiskPath(), true).concat(readCleanupArray(import_path2.default.join(dir, "product_listings.json"), true));
-    const linkedIds = /* @__PURE__ */ new Set();
-    for (const listing of listings) {
-      for (const id of [listing.linkedProductId, listing.linkedProduct?.id]) {
-        if (id != null) linkedIds.add(String(id).trim());
-      }
-    }
-    const hash2 = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([actor, targets, rows, listings])).digest("hex");
-    return { rows, linkedIds, hash: hash2 };
-  };
-  const before = snapshot();
-  const candidates = targets ?? planInventoryDuplicateSelection(before.rows, null, /* @__PURE__ */ new Set(), before.linkedIds).targets;
-  if (!candidates) return { status: 422 };
-  const ids = new Set(candidates.flatMap(({ id, parentId }) => parentId ? [id, parentId] : [id]));
-  const posIds = ids.size ? await lookupPosIds([...ids]) : /* @__PURE__ */ new Set();
-  const reviewedHash = (0, import_node_crypto3.createHash)("sha256").update(JSON.stringify([before.hash, [...posIds].sort()])).digest("hex");
-  if (revision && revision !== reviewedHash) return { status: 409 };
-  const check = () => {
-    const current = snapshot();
-    if (current.hash !== before.hash) return { status: 409 };
-    const plan = planInventoryDuplicateSelection(current.rows, targets, posIds, current.linkedIds);
-    if (plan.status !== 200) return { status: plan.status, message: plan.message };
-    if (!targets) return { status: 200, targets: plan.targets?.filter(({ id }) => ids.has(id)) ?? [] };
-    if (!revision) return { status: 200, revision: reviewedHash, review: plan.review };
-    if (!plan.next || !plan.originals || !plan.review) throw new Error("inventory_cleanup_invalid_plan");
-    const batchId = (0, import_node_crypto3.randomUUID)();
-    const backupDir = import_path2.default.join(dir, "inventory-cleanup-backups");
-    import_fs2.default.mkdirSync(backupDir, { recursive: true });
-    import_fs2.default.writeFileSync(
-      import_path2.default.join(backupDir, `${batchId}.json`),
-      JSON.stringify({ revision, actor, targets, originals: plan.originals }),
-      { flag: "wx", mode: 384, flush: true }
-    );
-    const temp = `${file}.cleanup-${batchId}.tmp`;
-    import_fs2.default.writeFileSync(temp, JSON.stringify(plan.next), { flag: "wx", flush: true });
-    import_fs2.default.renameSync(temp, file);
-    productsCache = null;
-    return { status: 200, batchId, deletedCount: targets.length };
-  };
-  if (!revision) return check();
-  const run = writeChain2.then(() => withImportBatchFileLock(dir, check));
-  writeChain2 = run.then(() => void 0, () => void 0);
+  writeChain = run.then(() => void 0, () => void 0);
   return run;
 }
 function mutateInventoryRowOnDisk(plan) {
-  const run = writeChain2.then(() => withImportBatchFileLock(import_path2.default.dirname(getProductsDiskPath()), () => {
+  const run = writeChain.then(() => withImportBatchFileLock(import_path.default.dirname(getProductsDiskPath()), () => {
     productsCache = null;
     const rows = readProductsFromDisk();
     const result = plan(rows);
@@ -79517,28 +78968,28 @@ function mutateInventoryRowOnDisk(plan) {
     productsCache = null;
     return plan(readProductsFromDisk()).status === 404 ? 200 : 503;
   }));
-  writeChain2 = run.then(() => void 0, () => void 0);
+  writeChain = run.then(() => void 0, () => void 0);
   return run;
 }
 async function upsertProductsToDisk(products) {
   const incoming = (Array.isArray(products) ? products : []).map(normalizeProduct).filter(Boolean);
   if (incoming.length === 0) return 0;
-  const run = writeChain2.then(() => withImportBatchFileLock(import_path2.default.dirname(getProductsDiskPath()), () => {
+  const run = writeChain.then(() => withImportBatchFileLock(import_path.default.dirname(getProductsDiskPath()), () => {
     const byId = new Map(readProductsFromDisk().map((p) => [String(p.id), p]));
     for (const p of incoming) byId.set(String(p.id), { ...byId.get(String(p.id)), ...p, id: p.id });
     writeProductsToDiskSync([...byId.values()]);
   }));
-  writeChain2 = run.catch(() => void 0);
+  writeChain = run.catch(() => void 0);
   await run;
   return incoming.length;
 }
 async function applyPosStockEditOnDisk(orderId, revision, plan) {
-  const dataDir = import_path2.default.dirname(getProductsDiskPath());
-  const run = writeChain2.then(() => withImportBatchFileLock(dataDir, () => {
+  const dataDir = import_path.default.dirname(getProductsDiskPath());
+  const run = writeChain.then(() => withImportBatchFileLock(dataDir, () => {
     const products = readProductsFromDisk();
-    const editFile = import_path2.default.join(dataDir, "pos-stock-edits.json");
+    const editFile = import_path.default.join(dataDir, "pos-stock-edits.json");
     const edits = new Map(
-      import_fs2.default.existsSync(editFile) ? JSON.parse(import_fs2.default.readFileSync(editFile, "utf8")) : []
+      import_fs.default.existsSync(editFile) ? JSON.parse(import_fs.default.readFileSync(editFile, "utf8")) : []
     );
     const previous = edits.get(orderId);
     if (previous && previous.revision >= revision) return previous;
@@ -79555,7 +79006,7 @@ async function applyPosStockEditOnDisk(orderId, revision, plan) {
     }
     return result;
   }));
-  writeChain2 = run.then(() => void 0, () => void 0);
+  writeChain = run.then(() => void 0, () => void 0);
   return run;
 }
 var SKU_CHILD_KEYS = ["children", "children_models"];
@@ -79857,7 +79308,7 @@ async function applyImportStockAndPriceOnDisk(productId, quantityDelta, importPr
 
 // routes/operationsRoutes.js
 var import_express = __toESM(require_express2(), 1);
-var import_node_crypto5 = __toESM(require("node:crypto"), 1);
+var import_node_crypto3 = __toESM(require("node:crypto"), 1);
 var import_mongoose2 = __toESM(require("mongoose"), 1);
 
 // modules/operations/metrics.js
@@ -80006,7 +79457,7 @@ async function collectOperationsMetrics(db, { shopId, windowMinutes, includeApiE
 }
 
 // modules/operations/health.js
-var import_node_crypto4 = __toESM(require("node:crypto"), 1);
+var import_node_crypto2 = __toESM(require("node:crypto"), 1);
 var STATE_ID = "shopee_oms";
 var DB_OPTIONS = { maxTimeMS: 1500, timeoutMS: 2e3 };
 function healthThresholds(env2 = process.env) {
@@ -80112,7 +79563,7 @@ function createOperationsHealthCollector({
       }
       previous = await collection.findOne({ _id: STATE_ID }, DB_OPTIONS);
     }
-    const owner = import_node_crypto4.default.randomUUID();
+    const owner = import_node_crypto2.default.randomUUID();
     const claim = await collection.findOneAndUpdate(
       { _id: STATE_ID, nextCheckAt: { $lte: now } },
       { $set: { owner, nextCheckAt: new Date(now.getTime() + thresholds.sampleIntervalMs) } },
@@ -80188,13 +79639,13 @@ function safeTokenMetadata(record) {
 }
 
 // services/shopee/auth.js
-var import_fs4 = __toESM(require("fs"), 1);
-var import_path5 = __toESM(require("path"), 1);
+var import_fs3 = __toESM(require("fs"), 1);
+var import_path4 = __toESM(require("path"), 1);
 var import_crypto = __toESM(require("crypto"), 1);
 init_appPaths();
 
 // modules/shopee-sync/client.js
-var import_path4 = __toESM(require("path"), 1);
+var import_path3 = __toESM(require("path"), 1);
 var import_node_module = require("node:module");
 init_concurrency();
 
@@ -80440,7 +79891,7 @@ function resolveCreateRequireFilename() {
     if (metaUrl && metaUrl !== "undefined") return metaUrl;
   } catch {
   }
-  return import_path4.default.resolve(process.cwd(), "server.cjs");
+  return import_path3.default.resolve(process.cwd(), "server.cjs");
 }
 var shopeeHttpDispatcher = void 0;
 try {
@@ -80876,7 +80327,7 @@ async function shopeePostJsonWithRetry(url2, body, context, opts) {
 }
 
 // services/shopee/auth.js
-var APP_ROOT = resolveAppRoot3();
+var APP_ROOT = resolveAppRoot2();
 var APP_BASE_URL = resolveAppBaseUrl();
 function resolveShopeeCallbackUrl() {
   const explicit = String(process.env.SHOPEE_CALLBACK_URL || "").trim().replace(/\/$/, "");
@@ -80901,9 +80352,9 @@ if (!isShopeeConfigValid()) {
     `[Shopee API] \u26A0\uFE0F SHOPEE_PARTNER_ID (hi\u1EC7n t\u1EA1i: "${SHOPEE_PARTNER_ID || "(r\u1ED7ng)"}") ho\u1EB7c SHOPEE_PARTNER_KEY ch\u01B0a \u0111\u01B0\u1EE3c \u0111i\u1EC1n \u0111\xFAng trong .env. Partner_id ph\u1EA3i l\xE0 m\u1ED9t s\u1ED1 nguy\xEAn (v\xED d\u1EE5: 2001234), l\u1EA5y t\u1EEB App PRODUCTION (Live) tr\xEAn open.shopee.com, KH\xD4NG d\xF9ng Sandbox. M\u1ECDi l\u1EA7n g\u1ECDi API Shopee s\u1EBD b\u1EC3 tr\u1EA3 l\u1ED7i error_param cho \u0111\u1EBFn khi s\u1EEDa \u0111\xFAng gi\xE1 tr\u1ECB n\xE0y.`
   );
 }
-var SHOPEE_TOKENS_PATH = import_path5.default.resolve(APP_ROOT, "data", "shopee_tokens.json");
-var SHOPEE_OAUTH_LAST_PATH = import_path5.default.resolve(APP_ROOT, "data", "shopee_oauth_last.json");
-var CHANNEL_SETTINGS_PATH = import_path5.default.resolve(APP_ROOT, "data", "channel_settings.json");
+var SHOPEE_TOKENS_PATH = import_path4.default.resolve(APP_ROOT, "data", "shopee_tokens.json");
+var SHOPEE_OAUTH_LAST_PATH = import_path4.default.resolve(APP_ROOT, "data", "shopee_oauth_last.json");
+var CHANNEL_SETTINGS_PATH = import_path4.default.resolve(APP_ROOT, "data", "channel_settings.json");
 var CANONICAL_SHOPEE_SHOP_IDS = ["4127421", "831052930"];
 var INDEPENDENT_SHOPEE_SHOP_IDS = new Set(CANONICAL_SHOPEE_SHOP_IDS);
 var deps = {
@@ -80916,16 +80367,16 @@ function initShopeeAuth(partial) {
   deps = { ...deps, ...partial };
 }
 function ensureDataDirs() {
-  const dataDir = import_path5.default.join(APP_ROOT, "data");
-  import_fs4.default.mkdirSync(dataDir, { recursive: true });
-  if (!import_fs4.default.existsSync(SHOPEE_TOKENS_PATH)) {
-    import_fs4.default.writeFileSync(SHOPEE_TOKENS_PATH, "{}\n", "utf-8");
+  const dataDir = import_path4.default.join(APP_ROOT, "data");
+  import_fs3.default.mkdirSync(dataDir, { recursive: true });
+  if (!import_fs3.default.existsSync(SHOPEE_TOKENS_PATH)) {
+    import_fs3.default.writeFileSync(SHOPEE_TOKENS_PATH, "{}\n", "utf-8");
   }
 }
 function saveOAuthAudit(entry) {
   try {
     ensureDataDirs();
-    import_fs4.default.writeFileSync(
+    import_fs3.default.writeFileSync(
       SHOPEE_OAUTH_LAST_PATH,
       JSON.stringify({ ...entry, at: (/* @__PURE__ */ new Date()).toISOString() }, null, 2),
       "utf-8"
@@ -80936,8 +80387,8 @@ function saveOAuthAudit(entry) {
 }
 function loadLastOAuthAudit() {
   try {
-    if (!import_fs4.default.existsSync(SHOPEE_OAUTH_LAST_PATH)) return null;
-    return JSON.parse(import_fs4.default.readFileSync(SHOPEE_OAUTH_LAST_PATH, "utf-8"));
+    if (!import_fs3.default.existsSync(SHOPEE_OAUTH_LAST_PATH)) return null;
+    return JSON.parse(import_fs3.default.readFileSync(SHOPEE_OAUTH_LAST_PATH, "utf-8"));
   } catch {
     return null;
   }
@@ -80954,13 +80405,13 @@ function bootShopeeAuth() {
     console.error("[Boot] Failed to normalize shopee_tokens.json:", error);
   }
   console.log(
-    `[Boot] APP_ROOT=${APP_ROOT} | cwd=${process.cwd()} | SHOPEE_TOKENS_PATH=${SHOPEE_TOKENS_PATH} | exists=${import_fs4.default.existsSync(SHOPEE_TOKENS_PATH)} | SHOPEE_CALLBACK_URL=${SHOPEE_CALLBACK_URL}`
+    `[Boot] APP_ROOT=${APP_ROOT} | cwd=${process.cwd()} | SHOPEE_TOKENS_PATH=${SHOPEE_TOKENS_PATH} | exists=${import_fs3.default.existsSync(SHOPEE_TOKENS_PATH)} | SHOPEE_CALLBACK_URL=${SHOPEE_CALLBACK_URL}`
   );
 }
 function loadShopeeTokens() {
   try {
-    if (!import_fs4.default.existsSync(SHOPEE_TOKENS_PATH)) return {};
-    const raw = import_fs4.default.readFileSync(SHOPEE_TOKENS_PATH, "utf-8");
+    if (!import_fs3.default.existsSync(SHOPEE_TOKENS_PATH)) return {};
+    const raw = import_fs3.default.readFileSync(SHOPEE_TOKENS_PATH, "utf-8");
     if (!raw.trim()) return {};
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -80994,7 +80445,7 @@ function maskTokenStoreForLog(tokens) {
   return masked;
 }
 function saveShopeeTokens(tokensToWrite) {
-  const absPath = import_path5.default.resolve(SHOPEE_TOKENS_PATH);
+  const absPath = import_path4.default.resolve(SHOPEE_TOKENS_PATH);
   try {
     ensureDataDirs();
     const onDisk = normalizeTokenStore(loadShopeeTokens());
@@ -81030,19 +80481,19 @@ function saveShopeeTokens(tokensToWrite) {
         keys: keysAfter,
         byteLength: Buffer.byteLength(payload, "utf-8"),
         cwd: process.cwd(),
-        dataDir: import_path5.default.dirname(absPath),
-        dataDirExists: import_fs4.default.existsSync(import_path5.default.dirname(absPath)),
-        fileExists: import_fs4.default.existsSync(absPath)
+        dataDir: import_path4.default.dirname(absPath),
+        dataDirExists: import_fs3.default.existsSync(import_path4.default.dirname(absPath)),
+        fileExists: import_fs3.default.existsSync(absPath)
       })
     );
-    const dataDir = import_path5.default.dirname(absPath);
-    if (!import_fs4.default.existsSync(dataDir)) {
+    const dataDir = import_path4.default.dirname(absPath);
+    if (!import_fs3.default.existsSync(dataDir)) {
       throw new Error(`Th\u01B0 m\u1EE5c data/ kh\xF4ng t\u1ED3n t\u1EA1i: ${dataDir}`);
     }
-    import_fs4.default.writeFileSync(absPath, payload, "utf-8");
+    import_fs3.default.writeFileSync(absPath, payload, "utf-8");
     console.log(
       "[Shopee Tokens] fs.writeFileSync \u2014 GHI TH\xC0NH C\xD4NG",
-      JSON.stringify({ absPath, keys: keysAfter, fileSize: import_fs4.default.statSync(absPath).size })
+      JSON.stringify({ absPath, keys: keysAfter, fileSize: import_fs3.default.statSync(absPath).size })
     );
     return true;
   } catch (error) {
@@ -81374,8 +80825,8 @@ function saveShopeeTokenForShop(shopId, record) {
 }
 function listChannelSettingsShopIds() {
   try {
-    if (!import_fs4.default.existsSync(CHANNEL_SETTINGS_PATH)) return [];
-    const raw = import_fs4.default.readFileSync(CHANNEL_SETTINGS_PATH, "utf-8");
+    if (!import_fs3.default.existsSync(CHANNEL_SETTINGS_PATH)) return [];
+    const raw = import_fs3.default.readFileSync(CHANNEL_SETTINGS_PATH, "utf-8");
     const parsed = raw.trim() ? JSON.parse(raw) : {};
     const shops = Array.isArray(parsed?.shops) ? parsed.shops : [];
     const ids = [];
@@ -81500,7 +80951,7 @@ function ensureShopeeLinkedShopTokenKeys() {
       delete next[id];
     }
     Object.assign(next, updates);
-    import_fs4.default.writeFileSync(SHOPEE_TOKENS_PATH, JSON.stringify(next, null, 2), "utf8");
+    import_fs3.default.writeFileSync(SHOPEE_TOKENS_PATH, JSON.stringify(next, null, 2), "utf8");
     console.log(
       `[Shopee Tokens] ensureLinkedShopTokenKeys \u2014 upsert=[${Object.keys(updates).join(", ")}] deleted=[${deleteKeys.map((k) => k.replace(/^__delete__/, "")).join(", ")}] pruned=${pruned}`
     );
@@ -82163,8 +81614,8 @@ function createOperationsRouter({
     const expected = process.env.OPS_METRICS_TOKEN || "";
     if (expected.length < 32) return res.status(503).json({ error: "ops_metrics_not_configured" });
     const supplied = req.get("authorization")?.replace(/^Bearer /, "") || "";
-    const digest2 = (value) => import_node_crypto5.default.createHash("sha256").update(value).digest();
-    if (!req.get("authorization")?.startsWith("Bearer ") || !import_node_crypto5.default.timingSafeEqual(digest2(supplied), digest2(expected))) {
+    const digest2 = (value) => import_node_crypto3.default.createHash("sha256").update(value).digest();
+    if (!req.get("authorization")?.startsWith("Bearer ") || !import_node_crypto3.default.timingSafeEqual(digest2(supplied), digest2(expected))) {
       return res.status(401).json({ error: "unauthorized" });
     }
     return next();
@@ -82306,7 +81757,7 @@ var WebhookJob = import_mongoose3.default.models.WebhookJob || import_mongoose3.
 var WebhookJob_default = WebhookJob;
 
 // modules/jobs/webhookJobQueue.js
-var import_node_crypto6 = __toESM(require("node:crypto"), 1);
+var import_node_crypto4 = __toESM(require("node:crypto"), 1);
 
 // modules/operations/stallDiagnostics.js
 var import_node_os2 = __toESM(require("node:os"), 1);
@@ -82735,8 +82186,8 @@ async function enqueueOrderSyncJob(payload = {}, priority = 0) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Number.isFinite(priority) || priority < 0 || priority > 10 || payload.mode && !["quick", "full", "task"].includes(payload.mode) || payload.shopIds && (!Array.isArray(payload.shopIds) || payload.shopIds.some((id) => !/^\d+$/.test(String(id)))) || payload.lookbackSec != null && (!Number.isFinite(Number(payload.lookbackSec)) || Number(payload.lookbackSec) < 60)) {
     throw new Error("sync_job_invalid");
   }
-  const jobId = `sync:${import_node_crypto6.default.randomUUID()}`;
-  const activeKey = priority < 10 ? import_node_crypto6.default.createHash("sha256").update(JSON.stringify({
+  const jobId = `sync:${import_node_crypto4.default.randomUUID()}`;
+  const activeKey = priority < 10 ? import_node_crypto4.default.createHash("sha256").update(JSON.stringify({
     mode: payload.mode || "incremental",
     task: payload.task || "",
     shopIds: [...payload.shopIds || []].sort(),
@@ -82872,7 +82323,7 @@ async function claimNextJob() {
           worker_revision: 5,
           processing_stage: "starting",
           stage_started_at: now,
-          claim_token: import_node_crypto6.default.randomUUID(),
+          claim_token: import_node_crypto4.default.randomUUID(),
           next_run_at: leaseUntil
         }
       }
@@ -83982,8 +83433,8 @@ function scheduleReadyToShipBackfill(deps23 = {}) {
 }
 
 // modules/logistics/pdfCleanupScheduler.js
-var import_fs5 = __toESM(require("fs"), 1);
-var import_path6 = __toESM(require("path"), 1);
+var import_fs4 = __toESM(require("fs"), 1);
+var import_path5 = __toESM(require("path"), 1);
 var import_node_cron4 = __toESM(require("node-cron"), 1);
 init_appPaths();
 var LABEL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
@@ -84002,23 +83453,23 @@ function scheduleLabelPdfCleanup() {
     labelPdfCleanupRunning = true;
     let deleted = 0;
     try {
-      if (!import_fs5.default.existsSync(PDF_DIR)) return;
+      if (!import_fs4.default.existsSync(PDF_DIR)) return;
       const cutoff = Date.now() - LABEL_MAX_AGE_MS;
       let names = [];
       try {
-        names = import_fs5.default.readdirSync(PDF_DIR);
+        names = import_fs4.default.readdirSync(PDF_DIR);
       } catch (err) {
         console.warn("[Labels Cleanup Cron] Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c th\u01B0 m\u1EE5c:", err?.message || err);
         return;
       }
       for (const name of names) {
         if (!/\.pdf$/i.test(name)) continue;
-        const full = import_path6.default.join(PDF_DIR, name);
+        const full = import_path5.default.join(PDF_DIR, name);
         try {
-          const st = import_fs5.default.statSync(full);
+          const st = import_fs4.default.statSync(full);
           if (!st.isFile()) continue;
           if (st.size <= 0 || st.mtimeMs < cutoff) {
-            import_fs5.default.unlinkSync(full);
+            import_fs4.default.unlinkSync(full);
             deleted += 1;
           }
         } catch (err) {
@@ -84322,7 +83773,7 @@ function readRawWebhookBody(req) {
 var import_express2 = __toESM(require_express2(), 1);
 
 // modules/webhooks/shopeeSignature.ts
-var import_node_crypto7 = __toESM(require("node:crypto"), 1);
+var import_node_crypto5 = __toESM(require("node:crypto"), 1);
 function normalizeSignature(value) {
   return value.trim().replace(/^(?:Bearer|HMAC)\s+/i, "").replace(/^sha256=/i, "").trim().toLowerCase();
 }
@@ -84330,7 +83781,7 @@ function timingSafeEqualHex(a, b) {
   try {
     const aBuf = Buffer.from(a, "hex");
     const bBuf = Buffer.from(b, "hex");
-    return aBuf.length === bBuf.length && import_node_crypto7.default.timingSafeEqual(aBuf, bBuf);
+    return aBuf.length === bBuf.length && import_node_crypto5.default.timingSafeEqual(aBuf, bBuf);
   } catch {
     return false;
   }
@@ -84384,7 +83835,7 @@ function verifyShopeeWebhookSignature(rawBody, authorization, requestUrls = []) 
   }
   for (const url2 of candidates) {
     const baseString = `${url2}|${bodyStr}`;
-    const expected = import_node_crypto7.default.createHmac("sha256", secret).update(baseString).digest("hex");
+    const expected = import_node_crypto5.default.createHmac("sha256", secret).update(baseString).digest("hex");
     if (timingSafeEqualHex(expected, supplied)) {
       console.log(`[Shopee Webhook] HMAC OK (url=${url2})`);
       return true;
@@ -86445,15 +85896,15 @@ async function resolveShopeeOrderIdentities(orders, db, OrderModel2) {
 }
 
 // services/orderPush.js
-var import_node_crypto9 = require("node:crypto");
+var import_node_crypto7 = require("node:crypto");
 
 // services/webPushTransport.js
-var import_node_crypto8 = require("node:crypto");
+var import_node_crypto6 = require("node:crypto");
 var base64url = (value) => Buffer.from(value).toString("base64url");
 var decode = (value) => Buffer.from(value, "base64url");
 var vapidHeaders = /* @__PURE__ */ new Map();
 function generateVapidKeys() {
-  const key = (0, import_node_crypto8.createECDH)("prime256v1");
+  const key = (0, import_node_crypto6.createECDH)("prime256v1");
   key.generateKeys();
   const scalar2 = key.getPrivateKey();
   return {
@@ -86479,30 +85930,30 @@ function validatePushSubscription(value) {
   try {
     const key = decode(p256dh);
     if (key[0] !== 4 || key.length !== 65 || decode(auth).length !== 16) return null;
-    import_node_crypto8.ECDH.convertKey(key, "prime256v1");
+    import_node_crypto6.ECDH.convertKey(key, "prime256v1");
     return { endpoint: endpoint.href, keys: { p256dh, auth } };
   } catch {
     return null;
   }
 }
 function encryptPushPayload(payload, keys, {
-  salt = (0, import_node_crypto8.randomBytes)(16),
+  salt = (0, import_node_crypto6.randomBytes)(16),
   sender
 } = {}) {
   const plaintext = Buffer.from(payload);
   if (plaintext.length > 3993) throw new RangeError("web_push_payload_too_large");
   if (!sender) {
-    sender = (0, import_node_crypto8.createECDH)("prime256v1");
+    sender = (0, import_node_crypto6.createECDH)("prime256v1");
     sender.generateKeys();
   }
   const senderPublic = sender.getPublicKey();
   const receiverPublic = decode(keys.p256dh);
   const secret = sender.computeSecret(receiverPublic);
   const info = Buffer.concat([Buffer.from("WebPush: info\0"), receiverPublic, senderPublic]);
-  const ikm = Buffer.from((0, import_node_crypto8.hkdfSync)("sha256", secret, decode(keys.auth), info, 32));
-  const key = Buffer.from((0, import_node_crypto8.hkdfSync)("sha256", ikm, salt, "Content-Encoding: aes128gcm\0", 16));
-  const nonce = Buffer.from((0, import_node_crypto8.hkdfSync)("sha256", ikm, salt, "Content-Encoding: nonce\0", 12));
-  const cipher = (0, import_node_crypto8.createCipheriv)("aes-128-gcm", key, nonce);
+  const ikm = Buffer.from((0, import_node_crypto6.hkdfSync)("sha256", secret, decode(keys.auth), info, 32));
+  const key = Buffer.from((0, import_node_crypto6.hkdfSync)("sha256", ikm, salt, "Content-Encoding: aes128gcm\0", 16));
+  const nonce = Buffer.from((0, import_node_crypto6.hkdfSync)("sha256", ikm, salt, "Content-Encoding: nonce\0", 12));
+  const cipher = (0, import_node_crypto6.createCipheriv)("aes-128-gcm", key, nonce);
   const record = Buffer.concat([cipher.update(plaintext), cipher.update(Buffer.from([2])), cipher.final(), cipher.getAuthTag()]);
   const header = Buffer.alloc(21);
   salt.copy(header);
@@ -86512,7 +85963,7 @@ function encryptPushPayload(payload, keys, {
 }
 function makeVapidAuthorization(vapid, audience, subject, now = Date.now()) {
   const publicKey = decode(vapid.publicKey);
-  const privateKey = (0, import_node_crypto8.createPrivateKey)({
+  const privateKey = (0, import_node_crypto6.createPrivateKey)({
     key: {
       kty: "EC",
       crv: "P-256",
@@ -86525,7 +85976,7 @@ function makeVapidAuthorization(vapid, audience, subject, now = Date.now()) {
   const header = base64url(JSON.stringify({ typ: "JWT", alg: "ES256" }));
   const claims = base64url(JSON.stringify({ aud: audience, exp: Math.floor(now / 1e3) + 7200, sub: subject }));
   const token = `${header}.${claims}`;
-  const signature = (0, import_node_crypto8.sign)("sha256", Buffer.from(token), { key: privateKey, dsaEncoding: "ieee-p1363" });
+  const signature = (0, import_node_crypto6.sign)("sha256", Buffer.from(token), { key: privateKey, dsaEncoding: "ieee-p1363" });
   return `vapid t=${token}.${base64url(signature)}, k=${vapid.publicKey}`;
 }
 async function sendWebPush(subscription, payload, { vapid, subject, ttl, topic, request = fetch }) {
@@ -86548,7 +85999,7 @@ async function sendWebPush(subscription, payload, { vapid, subject, ttl, topic, 
     "Content-Encoding": "aes128gcm",
     TTL: String(ttl),
     Urgency: "high",
-    Topic: (0, import_node_crypto8.createHash)("sha256").update(topic).digest("base64url").slice(0, 32)
+    Topic: (0, import_node_crypto6.createHash)("sha256").update(topic).digest("base64url").slice(0, 32)
   };
   const response = await request(endpoint, {
     method: "POST",
@@ -86569,7 +86020,7 @@ var ORDER_PUSH_POLL_MS = 5e3;
 var ORDER_PUSH_LEASE_MS = 45e3;
 var DEVICES_PER_CLAIM = 4;
 var QUEUE_INDEX = "order_push_due";
-var hash = (value) => (0, import_node_crypto9.createHash)("sha256").update(value).digest("hex");
+var hash = (value) => (0, import_node_crypto7.createHash)("sha256").update(value).digest("hex");
 var enabled = () => process.env.ORDER_PUSH_ENABLED !== "0";
 var adminName = () => process.env.ADMIN_USERNAME || "admin";
 function orderPushSourceDate(value) {
@@ -86652,7 +86103,7 @@ function mountOrderPushRoutes(app, { auth, getDb, loadOrder, subject, send = sen
     const collection = devices(db);
     const existing = await collection.findOne({ _id: id });
     if (existing?.username === username && existing.subscription.keys.p256dh === subscription.keys.p256dh && existing.subscription.keys.auth === subscription.keys.auth) return res.json({ subscribed: true });
-    const registration = { _id: id, username, subscription, registrationId: (0, import_node_crypto9.randomUUID)(), enabledAt: /* @__PURE__ */ new Date() };
+    const registration = { _id: id, username, subscription, registrationId: (0, import_node_crypto7.randomUUID)(), enabledAt: /* @__PURE__ */ new Date() };
     try {
       await collection.replaceOne({ _id: id }, registration, { upsert: true });
     } catch (err) {
@@ -86707,7 +86158,7 @@ function mountOrderPushRoutes(app, { auth, getDb, loadOrder, subject, send = sen
 }
 async function dispatchNextOrderPush(db, { subject, send = sendWebPush, now = Date.now }) {
   const orders = db.collection("orders");
-  const lease = (0, import_node_crypto9.randomUUID)();
+  const lease = (0, import_node_crypto7.randomUUID)();
   const started2 = now();
   const job = await orders.findOneAndUpdate(
     { "orderPush.dueAt": { $lte: new Date(started2) } },
@@ -86949,6 +86400,99 @@ function buildProcessedCancelAlertPatch(at = /* @__PURE__ */ new Date()) {
 // src/db/mongoStore.ts
 var import_fs6 = __toESM(require("fs"), 1);
 var import_path7 = __toESM(require("path"), 1);
+
+// src/db/channelListingsDiskStore.ts
+var import_fs5 = __toESM(require("fs"), 1);
+var import_path6 = __toESM(require("path"), 1);
+var appRootResolved2 = "";
+var listingsCache = null;
+var writeChain2 = Promise.resolve();
+function setChannelListingsDiskAppRoot(appRoot) {
+  appRootResolved2 = String(appRoot || "").trim();
+}
+function resolveAppRoot3() {
+  if (appRootResolved2) return appRootResolved2;
+  return process.cwd();
+}
+function getChannelListingsDiskPath() {
+  return import_path6.default.join(resolveAppRoot3(), "data", "channel_listings.json");
+}
+function ensureDataDir2() {
+  const dir = import_path6.default.dirname(getChannelListingsDiskPath());
+  if (!import_fs5.default.existsSync(dir)) import_fs5.default.mkdirSync(dir, { recursive: true });
+}
+function normalizeListing(row) {
+  if (!row || typeof row !== "object") return null;
+  const id = String(row.id || "").trim();
+  if (!id) return null;
+  return { ...row, id };
+}
+function readChannelListingsFromDisk() {
+  const file = getChannelListingsDiskPath();
+  if (!import_fs5.default.existsSync(file)) {
+    listingsCache = { mtimeMs: 0, listings: [] };
+    return [];
+  }
+  const st = import_fs5.default.statSync(file);
+  if (listingsCache && listingsCache.mtimeMs === st.mtimeMs) {
+    return listingsCache.listings;
+  }
+  try {
+    const raw = import_fs5.default.readFileSync(file, "utf-8");
+    const parsed = raw.trim() ? JSON.parse(raw) : [];
+    const listings = (Array.isArray(parsed) ? parsed : []).map(normalizeListing).filter(Boolean);
+    listingsCache = { mtimeMs: st.mtimeMs, listings };
+    return listings;
+  } catch (err) {
+    console.error(
+      "[Listings Disk] \u0110\u1ECDc channel_listings.json th\u1EA5t b\u1EA1i:",
+      err?.message || err
+    );
+    throw err instanceof Error ? err : new Error(String(err));
+  }
+}
+function writeChannelListingsToDiskSync(listings) {
+  ensureDataDir2();
+  const file = getChannelListingsDiskPath();
+  const list = (Array.isArray(listings) ? listings : []).map(normalizeListing).filter(Boolean);
+  const tmp = `${file}.tmp.${process.pid}`;
+  import_fs5.default.writeFileSync(tmp, JSON.stringify(list), "utf-8");
+  import_fs5.default.renameSync(tmp, file);
+  try {
+    const st = import_fs5.default.statSync(file);
+    listingsCache = { mtimeMs: st.mtimeMs, listings: list };
+  } catch {
+    listingsCache = { mtimeMs: Date.now(), listings: list };
+  }
+  console.log(`[Listings Disk] WRITE OK \u2014 path=${file} count=${list.length}`);
+}
+async function saveChannelListingsToDisk(listings) {
+  const run = writeChain2.then(() => {
+    writeChannelListingsToDiskSync(listings);
+  });
+  writeChain2 = run.catch(() => void 0);
+  await run;
+}
+async function upsertChannelListingsToDisk(rows) {
+  const incoming = (Array.isArray(rows) ? rows : []).map(normalizeListing).filter(Boolean);
+  if (incoming.length === 0) return 0;
+  const current = readChannelListingsFromDisk();
+  const byId = new Map(current.map((r2) => [String(r2.id), r2]));
+  for (const row of incoming) {
+    byId.set(String(row.id), { ...byId.get(String(row.id)), ...row, id: row.id });
+  }
+  await saveChannelListingsToDisk([...byId.values()]);
+  return incoming.length;
+}
+async function upsertChannelListingToDisk(row) {
+  const safe = normalizeListing(row);
+  if (!safe) throw new Error("upsertChannelListing(disk): thi\u1EBFu id");
+  await upsertChannelListingsToDisk([safe]);
+  return safe;
+}
+function countChannelListingsOnDisk() {
+  return readChannelListingsFromDisk().length;
+}
 
 // src/utils/profitCalculator.ts
 function toSafeAmount(value) {
@@ -87799,44 +87343,6 @@ var SKU_INDEX_SELECT = {
   "data.children_models.title": 1,
   "data.children_models.name": 1
 };
-async function loadInventorySkuScanRows(limit) {
-  if (isProductsDiskMode()) return readProductsFromDisk();
-  requireMongo();
-  const docs = await ProductModel.find({}).read("primary").select({ ...SKU_INDEX_SELECT, "data.children.modelName": 1, "data.children_models.modelName": 1 }).sort({ _id: 1 }).limit(limit + 1).maxTimeMS(5e3).lean();
-  if (docs.length > limit) throw Object.assign(new Error("inventory_scan_limit"), { code: "INVENTORY_SCAN_LIMIT" });
-  return docsToProducts(docs);
-}
-async function mutateInventorySkuDuplicatesInStore(requestedSku, plan) {
-  if (isProductsDiskMode()) return mutateInventorySkuDuplicatesOnDisk(plan, requestedSku);
-  requireMongo();
-  const docs = await ProductModel.find({}).read("primary").select(SKU_INDEX_SELECT).sort({ _id: 1 }).limit(DUPLICATE_SCAN_LIMIT + 1).maxTimeMS(5e3).lean();
-  if (docs.length > DUPLICATE_SCAN_LIMIT) return { status: 422, deleted: [], skipped: 0 };
-  const rows = docsToProducts(docs);
-  const result = plan(rows, requestedSku);
-  if (!result) return { status: 422, deleted: [], skipped: 0 };
-  const targets = Array.isArray(result.targets) ? result.targets : [];
-  const ids = new Set(targets.map((target) => String(target?.id || "").trim()).filter(Boolean));
-  if (!ids.size) return { status: 200, deleted: [], skipped: 0 };
-  const docsById = /* @__PURE__ */ new Map();
-  for (const doc of docs) {
-    const key = String(doc.data?.id ?? doc._id);
-    if (docsById.has(key)) return { status: 409, deleted: [], skipped: 0 };
-    docsById.set(key, doc);
-  }
-  if ([...ids].some((id) => !docsById.has(id))) return { status: 409, deleted: [], skipped: 0 };
-  if ([...ids].some((id) => !docsById.get(id)?.data || Array.isArray(docsById.get(id).data.children) || Array.isArray(docsById.get(id).data.children_models))) return { status: 409, deleted: [], skipped: 0 };
-  const deleted = [];
-  const deletedDocIds = [];
-  for (const id of ids) {
-    const doc = docsById.get(id);
-    const removed = await ProductModel.deleteOne({ _id: doc._id, data: { $eq: doc.data }, sku: { $eq: doc.sku ?? null } }).maxTimeMS(5e3);
-    if (removed.deletedCount !== 1) return { status: 409, deleted: [], skipped: 0 };
-    deleted.push(id);
-    deletedDocIds.push(doc._id);
-  }
-  const remaining = await ProductModel.find({ _id: { $in: deletedDocIds } }).select({ _id: 1 }).limit(deletedDocIds.length + 1).maxTimeMS(5e3).lean();
-  return { status: remaining.length ? 503 : 200, deleted: remaining.length ? [] : deleted, skipped: Number(result.removed?.length || 0) - deleted.length };
-}
 async function mutateInventoryRowInStore(id, plan) {
   if (isProductsDiskMode()) return mutateInventoryRowOnDisk(plan);
   requireMongo();
@@ -89320,31 +88826,6 @@ async function markPosOrderReadyForEdit(orderId, stock) {
       "data.pos_stock_allocations": stock.allocations
     } }
   ));
-}
-async function loadInventoryCleanupPosIds(ids) {
-  requireMongo();
-  const deadline = Date.now() + 12e3;
-  const candidates = new Set(ids);
-  const protectedIds = /* @__PURE__ */ new Set();
-  const orders = await posOrdersCollection().find({
-    $or: [{ source: "pos" }, { "data.source": "pos" }, { "data.is_quick_order": true }, { pos_pending_edit: { $exists: true } }]
-  }, {
-    projection: { "data.items.productId": 1, "data.pos_stock_allocations": 1, pos_pending_edit: 1 },
-    limit: 30001,
-    maxTimeMS: 1e4
-  }).toArray();
-  if (orders.length > 3e4 || Date.now() > deadline || orders.some((order) => order.pos_pending_edit)) {
-    throw new Error("inventory_cleanup_pos_unavailable");
-  }
-  for (const order of orders) {
-    for (const id of [
-      ...(order.data?.items ?? []).map((item) => item.productId),
-      ...Object.keys(order.data?.pos_stock_allocations ?? {})
-    ]) {
-      if (typeof id === "string" && candidates.has(id.trim())) protectedIds.add(id.trim());
-    }
-  }
-  return protectedIds;
 }
 async function findPosOrderForEdit(key, session) {
   const doc = await posOrdersCollection().findOne({
@@ -97123,7 +96604,7 @@ var import_express5 = __toESM(require_express2(), 1);
 var import_fs7 = __toESM(require("fs"), 1);
 var import_path8 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT2 = resolveAppRoot3();
+var APP_ROOT2 = resolveAppRoot2();
 var APP_BASE_URL2 = resolveAppBaseUrl();
 function resolveShopeeCallbackUrl2() {
   const explicit = String(process.env.SHOPEE_CALLBACK_URL || "").trim().replace(/\/$/, "");
@@ -97541,7 +97022,7 @@ var import_express7 = __toESM(require_express2(), 1);
 var import_fs8 = __toESM(require("fs"), 1);
 var import_path9 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT3 = resolveAppRoot3();
+var APP_ROOT3 = resolveAppRoot2();
 var SUPPLIERS_DB_PATH = import_path9.default.join(APP_ROOT3, "data", "suppliers.json");
 function normalizeSupplier(raw) {
   const totalOrderValue = Number(raw?.totalOrderValue) || 0;
@@ -97665,7 +97146,7 @@ var import_fs9 = __toESM(require("fs"), 1);
 var import_fs10 = require("fs");
 var import_path10 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT4 = resolveAppRoot3();
+var APP_ROOT4 = resolveAppRoot2();
 var EXPENSES_DB_PATH = import_path10.default.join(APP_ROOT4, "data", "expenses.json");
 var EXPENSES_CLEAR_MARKER = import_path10.default.join(APP_ROOT4, "data", ".expenses-cleared-v2");
 async function loadExpenses() {
@@ -97834,7 +97315,7 @@ function parseVnDayEnd(ymd) {
 function loadShopNameMap() {
   const map = /* @__PURE__ */ new Map();
   try {
-    const file = import_path11.default.join(resolveAppRoot3(), "data", "channel_settings.json");
+    const file = import_path11.default.join(resolveAppRoot2(), "data", "channel_settings.json");
     if (!import_fs11.default.existsSync(file)) return map;
     const parsed = JSON.parse(import_fs11.default.readFileSync(file, "utf-8"));
     const shops = Array.isArray(parsed?.shops) ? parsed.shops : [];
@@ -98475,7 +97956,7 @@ function mergePosSkuPrices(existing, sku, price, cap = POS_CUSTOMER_SKU_CAP) {
 }
 
 // services/addressBook.js
-var FILE_PATH = import_path12.default.join(resolveAppRoot3(), "data", "address_book.json");
+var FILE_PATH = import_path12.default.join(resolveAppRoot2(), "data", "address_book.json");
 var MAX_ENTRIES = 200;
 var RANKING_MAX = 500;
 function readBook() {
@@ -99732,7 +99213,7 @@ var import_path13 = __toESM(require("path"), 1);
 init_appPaths();
 
 // services/importBatch.js
-var import_node_crypto10 = __toESM(require("node:crypto"), 1);
+var import_node_crypto8 = __toESM(require("node:crypto"), 1);
 function importBatchError(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
@@ -99778,7 +99259,7 @@ function normalizeImportBatch(body) {
       notes: String(row.notes || "").slice(0, 4e3)
     };
   });
-  const fingerprint = import_node_crypto10.default.createHash("sha256").update(JSON.stringify({ supplierId, items })).digest("hex");
+  const fingerprint = import_node_crypto8.default.createHash("sha256").update(JSON.stringify({ supplierId, items })).digest("hex");
   return { batchId, supplierId, items, fingerprint };
 }
 function productIndex(products) {
@@ -99881,7 +99362,7 @@ function buildImportBatchEntries(batch, supplier, results) {
 }
 
 // controllers/importsController.js
-var APP_ROOT5 = resolveAppRoot3();
+var APP_ROOT5 = resolveAppRoot2();
 var IMPORTS_DB_PATH = import_path13.default.join(APP_ROOT5, "data", "imports.json");
 var deps5 = {
   loadProductById: async () => null,
@@ -100259,7 +99740,7 @@ var import_express14 = __toESM(require_express2(), 1);
 var import_fs14 = __toESM(require("fs"), 1);
 var import_path14 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT6 = resolveAppRoot3();
+var APP_ROOT6 = resolveAppRoot2();
 var MATERIALS_DB_PATH = import_path14.default.join(APP_ROOT6, "data", "materials.json");
 function loadMaterials() {
   try {
@@ -100416,7 +99897,7 @@ var import_express15 = __toESM(require_express2(), 1);
 var import_fs15 = __toESM(require("fs"), 1);
 var import_path15 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT7 = resolveAppRoot3();
+var APP_ROOT7 = resolveAppRoot2();
 var MATERIAL_IMPORTS_DB_PATH = import_path15.default.join(APP_ROOT7, "data", "material_imports.json");
 function loadMaterialImports() {
   try {
@@ -121529,7 +121010,7 @@ function getApiKeyFromEnv() {
 var import_fs17 = __toESM(require("fs"), 1);
 var import_path16 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT8 = resolveAppRoot3();
+var APP_ROOT8 = resolveAppRoot2();
 var ENV_PATH = import_path16.default.join(APP_ROOT8, ".env");
 function updateEnvVar(key, value) {
   let content = "";
@@ -121555,7 +121036,7 @@ function maskApiKey(key) {
 var import_fs18 = __toESM(require("fs"), 1);
 var import_path17 = __toESM(require("path"), 1);
 init_appPaths();
-var CONFIG_PATH = import_path17.default.join(resolveAppRoot3(), "data", "logistics_config.json");
+var CONFIG_PATH = import_path17.default.join(resolveAppRoot2(), "data", "logistics_config.json");
 function readJsonFile() {
   try {
     if (!import_fs18.default.existsSync(CONFIG_PATH)) return {};
@@ -129105,7 +128586,7 @@ var import_ip_address = __toESM(require_ip_address(), 1);
 var import_node_net3 = require("node:net");
 var import_debug = __toESM(require_src5(), 1);
 var import_node_buffer3 = require("node:buffer");
-var import_node_crypto11 = require("node:crypto");
+var import_node_crypto9 = require("node:crypto");
 var import_node_net4 = require("node:net");
 var ipv4CompatibleSubnet = new import_ip_address.Address6("::/96");
 function ipKeyGenerator(ip, ipv6Subnet = 56) {
@@ -129287,7 +128768,7 @@ var getResetSeconds = (windowMs, resetTime) => {
   return resetSeconds;
 };
 var getPartitionKey = (key) => {
-  const hash2 = (0, import_node_crypto11.createHash)("sha256");
+  const hash2 = (0, import_node_crypto9.createHash)("sha256");
   hash2.update(key);
   const partitionKey = hash2.digest("hex").slice(0, 12);
   return import_node_buffer3.Buffer.from(partitionKey).toString("base64");
@@ -131207,7 +130688,7 @@ var import_fs20 = __toESM(require("fs"), 1);
 var import_path20 = __toESM(require("path"), 1);
 init_appPaths();
 init_concurrency();
-var APP_ROOT10 = resolveAppRoot3();
+var APP_ROOT10 = resolveAppRoot2();
 var SCAN_BG_QUEUE_PATH = import_path20.default.join(APP_ROOT10, "data", "scan-bg-queue.json");
 var SCAN_BG_ENQUEUE_CHUNK_SIZE = 50;
 var SCAN_BG_ENQUEUE_PAUSE_MS = 20;
@@ -132506,6 +131987,47 @@ async function enqueueShopeeStockPriceSync(products, opts) {
   return enqueued;
 }
 
+// utils/inventorySkuDuplicates.js
+var skuKey = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+var rowId = (row) => String(row?.id ?? "").trim();
+function childLists(row) {
+  return [row.children, row.children_models].filter(Array.isArray);
+}
+function planInventoryRowDelete(products, target) {
+  let match2;
+  for (const product2 of products) {
+    const lists = childLists(product2);
+    const hits = lists.map((list) => list.filter((child2) => rowId(child2) === target.id));
+    const root2 = rowId(product2) === target.id;
+    const child = hits.find((list) => list.length)?.[0];
+    if (!root2 && !child) continue;
+    if (match2 || root2 && child || hits.some((list) => list.length > 1)) return { status: 409 };
+    if (child && hits.some((list) => list.some((copy) => skuKey(copy.sku) !== skuKey(child.sku)))) {
+      return { status: 409 };
+    }
+    match2 = { product: product2, row: root2 ? product2 : child, root: root2 };
+  }
+  if (!match2) return { status: 404 };
+  const { product, row, root } = match2;
+  if (target.parentId !== void 0 && target.parentId !== (root ? null : rowId(product))) return { status: 409 };
+  if (target.expectedSku !== void 0 && skuKey(row.sku) !== skuKey(target.expectedSku)) return { status: 409 };
+  let next = null;
+  if (!root) {
+    next = { ...product };
+    for (const field of ["children", "children_models"]) {
+      if (Array.isArray(next[field])) next[field] = next[field].filter((child) => rowId(child) !== target.id);
+    }
+    const remaining = childLists(next).find((list) => list.length);
+    if (!remaining) next = null;
+    else next.stock = remaining.reduce((sum, child) => sum + (Number(child?.stock) || 0), 0);
+  }
+  if (target.removesParent !== void 0 && target.removesParent !== (!root && next === null)) return { status: 409 };
+  if (target.variantCount !== void 0 && root && target.variantCount !== Math.max(0, ...childLists(product).map((list) => list.length))) {
+    return { status: 409 };
+  }
+  return { status: 200, before: product, next };
+}
+
 // controllers/productsController.js
 var PRODUCTS_PAGE_SIZE_DEFAULT = 50;
 var PRODUCTS_PAGE_SIZE_MAX = 50;
@@ -132522,14 +132044,8 @@ var deps11 = {
   upsertProductsToStoreAsync: async () => {
   },
   updateProductSkuFieldOnly: async () => ({ found: false, sku: "", target: null }),
-  loadInventorySkuScanRows: async () => {
-    throw new Error("inventory_scan_unavailable");
-  },
   mutateInventoryRowInStore: async () => {
     throw new Error("inventory_delete_unavailable");
-  },
-  mutateInventorySkuDuplicatesInStore: async () => {
-    throw new Error("inventory_duplicate_cleanup_unavailable");
   },
   loadProductsPageFromStore: async () => ({
     products: [],
@@ -133790,93 +133306,6 @@ async function bulkSaveProducts(req, res) {
   }
   return res.json({ updated: updatedCount, products: next });
 }
-async function listInventorySkuDuplicates(req, res) {
-  res.set("Cache-Control", "no-store");
-  const requestedPage = Number(req.query?.page ?? 1);
-  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1) {
-    return res.status(400).json({ message: "S\u1ED1 trang SKU tr\xF9ng kh\xF4ng h\u1EE3p l\u1EC7." });
-  }
-  try {
-    const rows = await deps11.withLocalDbTimeout(deps11.loadInventorySkuScanRows(DUPLICATE_SCAN_LIMIT), 6e3, "inventory_sku_duplicates");
-    const groups = findInventorySkuDuplicates(rows);
-    if (groups) return res.json({ success: true, ...paginateInventorySkuDuplicates(groups, requestedPage) });
-  } catch (err) {
-    if (err?.code !== "INVENTORY_SCAN_LIMIT") {
-      console.error("[Products] Duplicate scan failed", { code: err?.code });
-      return res.status(503).json({ message: "Kh\xF4ng th\u1EC3 qu\xE9t \u0111\u1EE7 SKU trong Kho g\u1ED1c. Vui l\xF2ng th\u1EED l\u1EA1i." });
-    }
-  }
-  return res.status(422).json({ message: "Ch\u01B0a th\u1EC3 qu\xE9t h\u1EBFt Kho g\u1ED1c trong gi\u1EDBi h\u1EA1n an to\xE0n. \u0110\xE2y l\xE0 gi\u1EDBi h\u1EA1n qu\xE9t d\u1EEF li\u1EC7u, kh\xF4ng ph\u1EA3i gi\u1EDBi h\u1EA1n s\u1ED1 k\u1EBFt qu\u1EA3 SKU tr\xF9ng." });
-}
-async function cleanupInventorySkuDuplicates(req, res) {
-  const requestedSku = typeof req.body?.sku === "string" ? req.body.sku.trim() : "";
-  if (!requestedSku || requestedSku.length > 256) {
-    return res.status(400).json({ message: "SKU c\u1EA7n d\u1ECDn kh\xF4ng h\u1EE3p l\u1EC7." });
-  }
-  try {
-    const backupFile = await deps11.backupInventoryBeforeDestructiveAction(`inventory-duplicate-${requestedSku}`);
-    const result = await deps11.mutateInventorySkuDuplicatesInStore(requestedSku, (rows, sku) => planInventorySkuDuplicateCleanup(rows, sku));
-    if (result.status === 422) return res.status(422).json({ message: "Ch\u01B0a th\u1EC3 x\xE1c \u0111\u1ECBnh \u0111\u1EA7y \u0111\u1EE7 nh\xF3m SKU \u0111\u1EC3 d\u1ECDn. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o." });
-    if (result.status === 409) return res.status(409).json({ message: "D\u1EEF li\u1EC7u SKU \u0111\xE3 thay \u0111\u1ED5i. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o; h\xE3y qu\xE9t l\u1EA1i." });
-    if (result.status === 503) return res.status(503).json({ message: "Ch\u01B0a x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 d\u1ECDn SKU. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c." });
-    deps11.writeInventoryAudit("inventory_duplicate_cleanup", { sku: requestedSku, deleted: result.deleted, skipped: result.skipped });
-    return res.json({ success: true, sku: requestedSku, deleted: result.deleted, deletedCount: result.deleted.length, skipped: result.skipped });
-  } catch (err) {
-    console.error("[Products] Duplicate cleanup failed", { code: err?.code });
-    return res.status(500).json({ error: "duplicate_cleanup_failed", message: "Kh\xF4ng th\u1EC3 d\u1ECDn SKU tr\xF9ng. Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c thay \u0111\u1ED5i." });
-  }
-}
-async function cleanupInventorySkuDuplicatesBulk(req, res) {
-  res.set("Cache-Control", "no-store");
-  if (req.user?.role !== "admin") return res.status(403).json({ message: "Ch\u1EC9 qu\u1EA3n tr\u1ECB vi\xEAn \u0111\u01B0\u1EE3c d\u1ECDn SKU to\xE0n kho." });
-  if (!deps11.isProductsDiskMode()) return res.status(409).json({ message: "D\u1ECDn to\xE0n kho ch\u01B0a h\u1ED7 tr\u1EE3 Kho g\u1ED1c l\u01B0u tr\xEAn MongoDB." });
-  const revision = req.body?.revision;
-  const scope2 = req.body?.scope;
-  if (scope2 !== void 0 && !["shopee-standalone-with-parent", "all-standalone-duplicates"].includes(scope2)) {
-    return res.status(400).json({ message: "Ph\u1EA1m vi d\u1ECDn SKU kh\xF4ng h\u1EE3p l\u1EC7." });
-  }
-  if (revision !== void 0 && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
-    return res.status(400).json({ message: "M\xE3 xem tr\u01B0\u1EDBc kh\xF4ng h\u1EE3p l\u1EC7." });
-  }
-  if (revision && !deps11.isBulkInventoryCleanupEnabled()) {
-    return res.status(409).json({ message: "Ch\u1EC9 \u0111\u01B0\u1EE3c x\xF3a trong c\u1EEDa s\u1ED5 b\u1EA3o tr\xEC Kho g\u1ED1c." });
-  }
-  try {
-    const { status, ...summary } = await deps11.cleanupBulkInventoryOnDisk(revision ?? null, scope2);
-    if (status === 422) return res.status(422).json({ message: "V\u01B0\u1EE3t gi\u1EDBi h\u1EA1n qu\xE9t an to\xE0n. Kh\xF4ng x\xF3a b\u1EA3n ghi n\xE0o." });
-    if (status === 409) return res.status(409).json({ message: "D\u1EEF li\u1EC7u kho \u0111\xE3 thay \u0111\u1ED5i. H\xE3y xem tr\u01B0\u1EDBc l\u1EA1i." });
-    if (status !== 200) throw new Error("inventory_cleanup_unconfirmed");
-    return res.json({ success: true, canApply: deps11.isBulkInventoryCleanupEnabled(), ...summary });
-  } catch (err) {
-    console.error("[Products] Bulk duplicate cleanup failed", { code: err?.code });
-    return res.status(503).json({ message: "Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 d\u1ECDn to\xE0n kho. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c tr\u01B0\u1EDBc khi th\u1EED l\u1EA1i." });
-  }
-}
-async function cleanupInventorySkuSelection(req, res) {
-  res.set("Cache-Control", "no-store");
-  const actor = req.user?.username;
-  if (req.user?.role !== "admin" || typeof actor !== "string" || !actor) {
-    return res.status(403).json({ message: "Ch\u1EC9 qu\u1EA3n tr\u1ECB vi\xEAn \u0111\u01B0\u1EE3c x\xF3a theo l\u1EF1a ch\u1ECDn." });
-  }
-  if (!deps11.isProductsDiskMode()) return res.status(409).json({ message: "X\xF3a theo l\u1EF1a ch\u1ECDn ch\u1EC9 h\u1ED7 tr\u1EE3 Kho g\u1ED1c l\u01B0u t\u1EC7p." });
-  const { action, targets, revision } = req.body ?? {};
-  const validText = (value) => typeof value === "string" && value.trim() && value.length <= 256;
-  if (!["suggest", "preview", "apply"].includes(action) || action !== "suggest" && (!Array.isArray(targets) || !targets.length || targets.length > INVENTORY_DUPLICATE_SELECTION_LIMIT || targets.some((row) => !validText(row?.id) || !validText(row?.sku) || row.parentId !== null && !validText(row.parentId))) || action === "apply" && (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
-    return res.status(400).json({ message: "Danh s\xE1ch d\xF2ng ch\u1ECDn ho\u1EB7c m\xE3 xem tr\u01B0\u1EDBc kh\xF4ng h\u1EE3p l\u1EC7." });
-  }
-  const canApply = true;
-  try {
-    const selection = action === "suggest" ? null : targets.map(({ id, parentId, sku }) => ({ id: id.trim(), parentId: parentId?.trim() ?? null, sku: sku.trim() }));
-    const { status, ...result } = await deps11.cleanupInventorySelectionOnDisk(selection, action === "apply" ? revision : null, actor);
-    if (status === 409) return res.status(409).json({ message: result.message ?? "D\u1EEF li\u1EC7u \u0111\xE3 thay \u0111\u1ED5i. H\xE3y xem tr\u01B0\u1EDBc l\u1EA1i." });
-    if (status === 422) return res.status(422).json({ message: "V\u01B0\u1EE3t gi\u1EDBi h\u1EA1n an to\xE0n. Kh\xF4ng x\xF3a d\xF2ng n\xE0o." });
-    if (status !== 200) throw new Error("inventory_cleanup_selection_unconfirmed");
-    return res.json({ success: true, canApply, ...result });
-  } catch (err) {
-    console.error("[Products] Selected SKU cleanup failed", { code: err?.code });
-    return res.status(503).json({ message: "Kh\xF4ng x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3. H\xE3y t\u1EA3i l\u1EA1i Kho g\u1ED1c tr\u01B0\u1EDBc khi th\u1EED l\u1EA1i." });
-  }
-}
 async function deleteProduct(req, res) {
   const id = String(req.params.id ?? "").trim();
   const { parentId, expectedSku, removesParent, variantCount } = req.body ?? {};
@@ -134599,11 +134028,6 @@ async function previewItemVariants(req, res) {
 // routes/productsRoutes.js
 var router18 = (0, import_express20.Router)();
 router18.get("/search", searchProducts);
-router18.get("/duplicates", listInventorySkuDuplicates);
-router18.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
-router18.post("/duplicates/cleanup-bulk", cleanupInventorySkuDuplicatesBulk);
-router18.post("/duplicates/selection", cleanupInventorySkuSelection);
-router18.get("/sku-duplicates", listInventorySkuDuplicates);
 router18.post("/sync-shopee", handleProductSyncShopee);
 router18.post("/update-price", updateProductPrice);
 router18.post("/shopee-item-preview", previewItemVariants);
@@ -135277,7 +134701,7 @@ function createCoalescedTask(work, { minIntervalMs = 3e4, initialDelayMs = 1e3, 
 var import_fs22 = __toESM(require("fs"), 1);
 var import_path22 = __toESM(require("path"), 1);
 init_appPaths();
-var APP_ROOT11 = resolveAppRoot3();
+var APP_ROOT11 = resolveAppRoot2();
 var ORDERS_DB_PATH = import_path22.default.join(APP_ROOT11, "data", "orders.json");
 var HANDED_OVER_CLEANUP_MARKER = import_path22.default.join(APP_ROOT11, "data", ".cleanup-handed-over-v2");
 var deps14 = {
@@ -135788,7 +135212,7 @@ async function handOverOrderToCarrierByIndex(orders, index, opts) {
 }
 
 // controllers/ordersController.js
-var APP_ROOT12 = resolveAppRoot3();
+var APP_ROOT12 = resolveAppRoot2();
 function parseShopIdsParam(rawShopIds, rawShopId) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -141920,7 +141344,7 @@ async function parseOrderAddress(req, res) {
 }
 
 // controllers/orderDraftsController.js
-var import_node_crypto12 = require("node:crypto");
+var import_node_crypto10 = require("node:crypto");
 var import_mongoose19 = __toESM(require("mongoose"), 1);
 
 // models/OrderDraft.js
@@ -142061,7 +141485,7 @@ async function saveOrderDraft(req, res) {
   } catch (error) {
     return res.status(400).json({ success: false, error: error.message });
   }
-  const id = text(req.params.id || req.body.id || (0, import_node_crypto12.randomUUID)(), 100);
+  const id = text(req.params.id || req.body.id || (0, import_node_crypto10.randomUUID)(), 100);
   if (!/^[a-zA-Z0-9-]{10,100}$/.test(id)) return res.status(400).json({ success: false, error: "M\xE3 nh\xE1p kh\xF4ng h\u1EE3p l\u1EC7." });
   try {
     if (!req.params.id) {
@@ -142218,7 +141642,7 @@ init_auth();
 
 // controllers/shopeeAuthController.js
 init_appPaths();
-var APP_ROOT13 = resolveAppRoot3();
+var APP_ROOT13 = resolveAppRoot2();
 var deps18 = {
   logOAuthSaveError: (ctx, err) => console.error(ctx, err)
 };
@@ -143581,7 +143005,7 @@ function validateShopeeLeafCategoryId(categoryIdRaw, cache) {
 init_wooCommerce();
 
 // services/wooCommerceOrderSync.js
-var import_node_crypto13 = __toESM(require("node:crypto"), 1);
+var import_node_crypto11 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var WOO_SYNC_INTERVAL_MS = 6e4;
@@ -143599,7 +143023,7 @@ function wooSyncIntervalMs(env2 = process.env) {
 }
 function wooShopSyncKey(shop) {
   const url2 = String(shop.wooUrl || "").trim().replace(/\/+$/, "").toLowerCase();
-  return `woo-orders:${import_node_crypto13.default.createHash("sha256").update(url2).digest("hex")}`;
+  return `woo-orders:${import_node_crypto11.default.createHash("sha256").update(url2).digest("hex")}`;
 }
 function createWooCommerceOrderSync(deps23) {
   const fetchOrders = deps23.fetchOrders || fetchWooCommerceOrders;
@@ -143624,7 +143048,7 @@ function createWooCommerceOrderSync(deps23) {
       let totalOrdersImported = 0;
       for (const shop of shops) {
         const key = wooShopSyncKey(shop);
-        const token = import_node_crypto13.default.randomUUID();
+        const token = import_node_crypto11.default.randomUUID();
         let claimed = false;
         let imported = 0;
         try {
@@ -143922,7 +143346,7 @@ async function updateWooCommerceOrderStatus(req, res) {
 init_wooCommerce();
 
 // services/wooCommerceProductSync.js
-var import_node_crypto14 = __toESM(require("node:crypto"), 1);
+var import_node_crypto12 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var DEFAULT_WOO_SYNC_CONFIG = {
@@ -143967,7 +143391,7 @@ function buildProductWooSyncHash(product, pricingConfig) {
     s: Math.max(0, Math.round(Number(c?.stock) || 0)),
     p: computeWooPrices(c?.sellingPrice, pricingConfig)
   }));
-  return import_node_crypto14.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
+  return import_node_crypto12.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
 function groupFlatShopeeProductsForWoo(products = []) {
   const byItemId = /* @__PURE__ */ new Map();
@@ -144607,7 +144031,7 @@ function createWooCommerceProductSync(deps23) {
 }
 
 // modules/orders/orderWorkLock.js
-var import_node_crypto15 = __toESM(require("node:crypto"), 1);
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 var import_mongoose21 = __toESM(require("mongoose"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var completedOwners = /* @__PURE__ */ new Map();
@@ -144619,7 +144043,7 @@ async function withOrderWorkLock(shopId, orderSn, work) {
   if (import_mongoose21.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
   const locks = db.collection("shopee_order_work_locks");
   const key = `${shopId}:${orderSn}`;
-  const owner = import_node_crypto15.default.randomUUID();
+  const owner = import_node_crypto13.default.randomUUID();
   if (completedOwners.has(key)) {
     await locks.deleteOne({ _id: key, owner: completedOwners.get(key) });
     completedOwners.delete(key);
@@ -145823,7 +145247,7 @@ process.on("unhandledRejection", (err) => {
   } catch {
   }
 });
-var APP_ROOT14 = resolveAppRoot3();
+var APP_ROOT14 = resolveAppRoot2();
 var isCpanelPassengerRuntime = Boolean(
   String(
     process.env.PASSENGER_APP_ROOT || process.env.PASSENGER_APP_ENV || process.env.CPANEL_APP_NAME || process.env.CPANEL_RUNTIME || ""
@@ -162349,12 +161773,7 @@ async function startServer() {
     flattenProductsForStockSync,
     upsertProductsToStoreAsync,
     updateProductSkuFieldOnly,
-    loadInventorySkuScanRows,
     mutateInventoryRowInStore,
-    mutateInventorySkuDuplicatesInStore,
-    cleanupBulkInventoryOnDisk: (revision, scope2) => cleanupBulkInventoryOnDisk(revision, loadInventoryCleanupPosIds, scope2),
-    cleanupInventorySelectionOnDisk: (targets, revision, actor) => cleanupInventorySelectionOnDisk(targets, revision, actor, loadInventoryCleanupPosIds),
-    isBulkInventoryCleanupEnabled: () => process.env.INVENTORY_BULK_CLEANUP_MAINTENANCE === "1",
     loadProductsPageFromStore,
     loadProductsByIdsFromStore,
     searchProductsFromStore,

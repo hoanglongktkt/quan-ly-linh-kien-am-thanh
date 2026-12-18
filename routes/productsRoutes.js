@@ -1,10 +1,6 @@
 import { Router } from "express";
 import {
   listProducts,
-  listInventorySkuDuplicates,
-  cleanupInventorySkuDuplicates,
-  cleanupInventorySkuDuplicatesBulk,
-  cleanupInventorySkuSelection,
   searchProducts,
   handleProductSyncShopee,
   updateProductPrice,
@@ -28,12 +24,6 @@ import { previewItemVariants } from "../controllers/shopeeProductsController.js"
 const router = Router();
 
 router.get("/search", searchProducts);
-// Tên chuẩn mà frontend Kho gốc sử dụng; giữ alias cũ để tương thích ngược.
-router.get("/duplicates", listInventorySkuDuplicates);
-router.post("/duplicates/cleanup", cleanupInventorySkuDuplicates);
-router.post("/duplicates/cleanup-bulk", cleanupInventorySkuDuplicatesBulk);
-router.post("/duplicates/selection", cleanupInventorySkuSelection);
-router.get("/sku-duplicates", listInventorySkuDuplicates);
 router.post("/sync-shopee", handleProductSyncShopee);
 router.post("/update-price", updateProductPrice);
 // Alias ổn định — ĐẶT TRƯỚC route /:id/*
