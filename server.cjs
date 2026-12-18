@@ -131996,9 +131996,11 @@ function childLists(row) {
 function planInventoryRowDelete(products, target) {
   let match2;
   for (const product2 of products) {
+    const productId = rowId(product2);
     const lists = childLists(product2);
     const hits = lists.map((list) => list.filter((child2) => rowId(child2) === target.id));
-    const root2 = rowId(product2) === target.id;
+    const root2 = productId === target.id;
+    if (target.parentId !== void 0 && target.parentId !== (root2 ? null : productId)) continue;
     const child = hits.find((list) => list.length)?.[0];
     if (!root2 && !child) continue;
     if (match2 || root2 && child || hits.some((list) => list.length > 1)) return { status: 409 };

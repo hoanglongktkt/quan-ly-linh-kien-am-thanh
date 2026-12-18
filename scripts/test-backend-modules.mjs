@@ -257,7 +257,9 @@ test('Xóa một dòng kho gốc và giữ kiểm tra định danh', async () =>
   assert.equal(result.before, first);
   assert.deepEqual(result.next.children, [first.children[1]]);
   assert.equal(result.next.stock, 7);
-  assert.equal(planInventoryRowDelete([first, { ...second, children_models: [{ id: 'c1', sku: 'bt440' }] }], { id: 'c1', parentId: 'p1' }).status, 409);
+  const duplicateInOtherParent = planInventoryRowDelete([first, { ...second, children_models: [{ id: 'c1', sku: 'bt440' }] }], { id: 'c1', parentId: 'p1', expectedSku: 'bt440', removesParent: false });
+  assert.equal(duplicateInOtherParent.status, 200);
+  assert.equal(duplicateInOtherParent.before, first);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c1', parentId: 'p1', expectedSku: 'SKU-CŨ' }).status, 409);
   assert.equal(planInventoryRowDelete([first, { ...first }], { id: 'p1', parentId: null }).status, 409);
   assert.equal(planInventoryRowDelete([first, second], { id: 'c2', parentId: 'p2', removesParent: false }).status, 409);

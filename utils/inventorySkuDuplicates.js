@@ -9,9 +9,13 @@ function childLists(row) {
 export function planInventoryRowDelete(products, target) {
   let match;
   for (const product of products) {
+    const productId = rowId(product);
     const lists = childLists(product);
     const hits = lists.map((list) => list.filter((child) => rowId(child) === target.id));
-    const root = rowId(product) === target.id;
+    const root = productId === target.id;
+    // parentId là ngữ cảnh định danh do UI gửi lên; dùng nó để bỏ qua bản sao
+    // cùng id nằm ở nhóm khác, nhưng vẫn từ chối nhiều bản sao trong cùng nhóm.
+    if (target.parentId !== undefined && target.parentId !== (root ? null : productId)) continue;
     const child = hits.find((list) => list.length)?.[0];
     if (!root && !child) continue;
     if (match || (root && child) || hits.some((list) => list.length > 1)) return { status: 409 };
