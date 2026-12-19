@@ -297,7 +297,7 @@ export default function ProductList({
   const [isSyncingAllStock, setIsSyncingAllStock] = useState(false);
   const [stockPushJob, setStockPushJob] = useState<{
     jobId: string; status: 'queued' | 'running' | 'finished' | 'interrupted';
-    sent: number; skipped: number; failed: number; uncertain: number; notes: string[]; restartAfter?: string;
+    sent: number; skipped: number; failed: number; uncertain: number; totalRows?: number; processedRows?: number; notes: string[]; restartAfter?: string;
   } | null>(null);
   const [stockPushReadError, setStockPushReadError] = useState(false);
   const stockPushActive = stockPushJob?.status === 'queued' || stockPushJob?.status === 'running';
@@ -1353,7 +1353,7 @@ export default function ProductList({
                       stockPushJob.status === 'interrupted' ? 'Đã gián đoạn — kiểm tra tồn Shopee trước khi chạy lại' :
                       stockPushJob.failed || stockPushJob.skipped ? 'Đã kết thúc, có dòng lỗi hoặc bỏ qua' : 'Đã kết thúc'}
                   </p>
-                  <p>Đã gửi {stockPushJob.sent} · Bỏ qua {stockPushJob.skipped} · Lỗi {stockPushJob.failed} · Chưa xác định {stockPushJob.uncertain}</p>
+                  <p>Shopee đã xác nhận {stockPushJob.sent}{Number.isSafeInteger(stockPushJob.totalRows) && stockPushJob.totalRows > 0 ? ` / ${stockPushJob.totalRows}` : ''} dòng · Đã xử lý {stockPushJob.processedRows ?? 0} · Bỏ qua {stockPushJob.skipped} · Lỗi {stockPushJob.failed} · Chưa xác định {stockPushJob.uncertain}</p>
                   {!!stockPushJob.notes?.length && (
                     <ul className="mt-1 max-h-28 list-disc overflow-auto pl-5">
                       {stockPushJob.notes.map((note, index) => <li key={index}>{note}</li>)}

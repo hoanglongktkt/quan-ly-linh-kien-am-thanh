@@ -129937,8 +129937,8 @@ function collection() {
 }
 function display(job) {
   if (!job?.jobId) return null;
-  const { jobId, status, sent, skipped, failed, uncertain, notes, restartAfter } = job;
-  return { jobId, status, sent, skipped, failed, uncertain, notes, restartAfter };
+  const { jobId, status, sent, skipped, failed, uncertain, totalRows, notes, restartAfter } = job;
+  return { jobId, status, sent, skipped, failed, uncertain, totalRows, processedRows: sent + skipped + failed + uncertain, notes, restartAfter };
 }
 async function readStockPushJob() {
   return display(await collection().findOne({ _id: KEY2 }, OPTIONS));
@@ -129955,10 +129955,15 @@ async function enqueueStockPushJob(confirmedJobId) {
     ...confirmedJobId ? [{ status: "interrupted", jobId: confirmedJobId, restartAfter: { $lte: /* @__PURE__ */ new Date() } }] : []
   ] }, {
     $set: { jobId: (0, import_node_crypto11.randomUUID)(), status: "queued", ...emptyCounts(), notes: [] },
-    $unset: { owner: "", leaseUntil: "", restartAfter: "", inFlight: "" }
+    $unset: { owner: "", leaseUntil: "", restartAfter: "", inFlight: "", pendingRows: "", totalRows: "" }
   }, { ...OPTIONS, returnDocument: "after" });
   return next ? display(next) : readStockPushJob();
 }
+var interruptPending = (restartAfter) => [{ $set: {
+  status: "interrupted",
+  restartAfter,
+  uncertain: { $add: ["$uncertain", { $ifNull: ["$pendingRows", 1] }] }
+} }];
 function startStockPushWorker(run) {
   let ticking = false;
   const tick = async () => {
@@ -129968,10 +129973,7 @@ function startStockPushWorker(run) {
       const coll = collection();
       const now = /* @__PURE__ */ new Date();
       const restartAfter = new Date(now.getTime() + LEASE_MS2);
-      await coll.updateOne({ _id: KEY2, status: "running", leaseUntil: { $lte: now }, inFlight: true }, {
-        $set: { status: "interrupted", restartAfter },
-        $inc: { uncertain: 1 }
-      }, OPTIONS);
+      await coll.updateOne({ _id: KEY2, status: "running", leaseUntil: { $lte: now }, inFlight: true }, interruptPending(restartAfter), OPTIONS);
       await coll.updateOne({ _id: KEY2, status: "running", leaseUntil: { $lte: now }, inFlight: { $ne: true } }, {
         $set: { status: "interrupted", restartAfter }
       }, OPTIONS);
@@ -129981,27 +129983,43 @@ function startStockPushWorker(run) {
       }, { ...OPTIONS, returnDocument: "after" });
       if (!job) return;
       const guard = () => ({ _id: KEY2, jobId: job.jobId, owner, status: "running", leaseUntil: { $gt: /* @__PURE__ */ new Date() } });
-      const setLease = async (sending) => {
+      const setLease = async (pendingRows) => {
         const result = await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, {
-          $set: { leaseUntil: new Date(Date.now() + LEASE_MS2), inFlight: sending }
+          $set: { leaseUntil: new Date(Date.now() + LEASE_MS2), inFlight: pendingRows > 0, pendingRows }
         }, OPTIONS);
         if (!result.matchedCount) throw new Error("M\u1EA5t quy\u1EC1n ch\u1EA1y t\xE1c v\u1EE5.");
       };
       try {
-        await run({ renew: () => setLease(false), beforeSend: () => setLease(true), record: async ({ outcome, note }) => {
-          const result = await coll.updateOne(guard(), {
-            $inc: { [outcome]: 1 },
-            $set: { inFlight: false, ...outcome === "uncertain" ? { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) } : {} },
-            ...note ? { $push: { notes: { $each: [note], $slice: -20 } } } : {}
-          }, OPTIONS);
-          if (!result.matchedCount || outcome === "uncertain") throw new Error("\u0110\xE3 d\u1EEBng l\u01B0\u1EE3t \u0111\u1ED3ng b\u1ED9.");
-        } });
+        await run({
+          renew: () => setLease(0),
+          beforeSend: (rows = 1) => setLease(rows),
+          setTotal: async (totalRows) => {
+            const result = await coll.updateOne(guard(), { $set: { totalRows } }, OPTIONS);
+            if (!result.matchedCount) throw new Error("M\u1EA5t quy\u1EC1n ch\u1EA1y t\xE1c v\u1EE5.");
+          },
+          record: async (input, submittedRows = 0) => {
+            const results = Array.isArray(input) ? input : [input];
+            if (!results.length) return;
+            const counts = emptyCounts();
+            const notes = [];
+            for (const { outcome, note } of results) {
+              counts[outcome]++;
+              if (note) notes.push(note);
+            }
+            const result = await coll.updateOne({
+              ...guard(),
+              ...submittedRows ? { inFlight: true, pendingRows: submittedRows } : { inFlight: { $ne: true } }
+            }, {
+              $inc: counts,
+              $set: { inFlight: false, pendingRows: 0, ...counts.uncertain ? { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) } : {} },
+              ...notes.length ? { $push: { notes: { $each: notes, $slice: -20 } } } : {}
+            }, OPTIONS);
+            if (!result.matchedCount || counts.uncertain) throw new Error("\u0110\xE3 d\u1EEBng l\u01B0\u1EE3t \u0111\u1ED3ng b\u1ED9.");
+          }
+        });
         await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, { $set: { status: "finished" } }, OPTIONS);
       } catch {
-        const pending = await coll.updateOne({ ...guard(), inFlight: true }, {
-          $set: { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) },
-          $inc: { uncertain: 1 }
-        }, OPTIONS);
+        const pending = await coll.updateOne({ ...guard(), inFlight: true }, interruptPending(new Date(Date.now() + LEASE_MS2)), OPTIONS);
         if (!pending.matchedCount) await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, {
           $set: { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) },
           $push: { notes: { $each: ["Kh\xF4ng th\u1EC3 ho\xE0n t\u1EA5t l\u01B0\u1EE3t \u0111\u1EA9y t\u1ED3n."], $slice: -20 } }
@@ -152594,14 +152612,14 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
     }
   }
   if (shopeeRows.length === 0) {
-    return { ok: true, errors: [], warnings: [], pushed: 0, staleSkus: [] };
+    return { ok: true, errors: [], warnings: [], pushed: 0, successCount: 0, failureCount: 0, skippedCount: 0, uncertainCount: 0, totalRows: 0, staleSkus: [] };
   }
   const preferredShopId = resolveShopeeTokenShopId(requestedShopId);
   const shopIdsForSync = resolveShopeeShopIdsForSync(requestedShopId);
   if (!shopIdsForSync.length) {
     const msg = getShopeeUnauthorizedShopMessage();
     console.error(`[Shopee Stock Push] ${msg}`);
-    return { ok: false, errors: [msg], warnings: [], pushed: 0, staleSkus: [] };
+    return { ok: false, errors: [msg], warnings: [], pushed: 0, successCount: 0, failureCount: 0, skippedCount: 0, uncertainCount: 0, totalRows: 0, staleSkus: [] };
   }
   console.log(
     `[Shopee Stock Push] Multi-shop sync shops=[${shopIdsForSync.join(", ")}] preferred=${preferredShopId || "(none)"}`
@@ -152629,6 +152647,11 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
   const errors = [];
   const warnings = [];
   const staleSkus = [];
+  const totalRows = shopeeRows.length;
+  let successCount = 0;
+  let failureCount = 0;
+  let skippedCount = 0;
+  let uncertainCount = 0;
   let liveItemIds = null;
   const primaryShop = preferredShopId && tokenByShop.has(preferredShopId) ? preferredShopId : shopIdsForSync.find((s2) => tokenByShop.has(s2)) || "";
   const accessToken = primaryShop ? tokenByShop.get(primaryShop) || null : null;
@@ -152652,6 +152675,7 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
     warnings.push(`item_id=${itemId} (SKU: ${skus.join(", ")}): ${detail}`);
     staleSkus.push(...skus);
     invalidItemIds.add(itemId);
+    skippedCount += rows.length;
   };
   const itemEntries = [...byItem.entries()];
   let processedInBatch = 0;
@@ -152679,18 +152703,21 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
       );
       continue;
     }
+    let preCheck = null;
     if (liveItemIds && !liveItemIds.has(itemId)) {
-      const verified = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
-      if (!verified.exists) {
+      preCheck = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+      if (!preCheck.exists) {
         markStaleItem(
           itemId,
           rows,
-          `Kh\xF4ng c\xF2n trong danh s\xE1ch Shopee (${verified.detail || "product.error_item_not_found"}) \u2014 \u0111\xE3 b\u1ECF qua \u0111\u1EA9y t\u1ED3n.`
+          `Kh\xF4ng c\xF2n trong danh s\xE1ch Shopee (${preCheck.detail || "product.error_item_not_found"}) \u2014 \u0111\xE3 b\u1ECF qua \u0111\u1EA9y t\u1ED3n.`
         );
         continue;
       }
     }
-    const preCheck = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+    if (!preCheck) {
+      preCheck = liveItemIds?.has(itemId) ? { exists: true, detail: "live_item_list" } : await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+    }
     if (!preCheck.exists) {
       markStaleItem(
         itemId,
@@ -152713,6 +152740,7 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
     await sleep(SHOPEE_PRODUCT_API_DELAY_MS2);
     const locationId = await resolveShopeeStockLocationId(resolved.shopId, resolved.accessToken);
     const stockList = [];
+    const stockRows = [];
     for (const p of rows) {
       let modelId = resolveShopeeModelIdForStockPush(p);
       const masterStock = Math.max(0, Math.round(Number(p.stock) || 0));
@@ -152742,12 +152770,15 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
           error: line,
           productId: p.id
         });
+        skippedCount++;
         continue;
       }
       stockList.push(buildShopeeUpdateStockEntry(masterStock, modelId, locationId));
+      stockRows.push({ product: p, modelId: modelId == null ? "" : String(modelId) });
     }
     if (stockList.length === 0) {
       processedInBatch++;
+      skippedCount += rows.length - stockRows.length;
       await sleep(SHOPEE_PRODUCT_API_DELAY_MS2);
       continue;
     }
@@ -152769,6 +152800,7 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
           productId: p.id
         });
       }
+      uncertainCount += stockList.length;
       processedInBatch++;
       await sleep(SHOPEE_PRODUCT_API_DELAY_MS2);
       if (processedInBatch % SHOPEE_PRODUCT_BATCH_SIZE2 === 0 && processedInBatch < itemEntries.length) {
@@ -152778,7 +152810,22 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
       continue;
     }
     const failures = result?.response?.failure_list || result?.response?.stock_list?.filter?.((s2) => s2.failed_reason) || [];
+    const successes = result?.response?.success_list || [];
+    const idOf = (value) => String(value?.model_id ?? "").replace(/^0$/, "");
+    const failureIds = new Set(failures.map(idOf).filter(Boolean));
+    const successIds = new Set(successes.map(idOf).filter(Boolean));
+    const hasModelRows = stockRows.some((row) => row.modelId);
+    const confirmedSuccessRows = hasModelRows ? stockRows.filter((row) => row.modelId && successIds.has(row.modelId) && !failureIds.has(row.modelId)) : successes.length > 0 && failures.length === 0 ? stockRows : [];
+    const explicitFailureRows = hasModelRows ? stockRows.filter((row) => row.modelId && failureIds.has(row.modelId)) : failures.length > 0 ? stockRows : [];
+    const unresolvedRows = stockRows.filter((row) => !confirmedSuccessRows.includes(row) && !explicitFailureRows.includes(row));
+    successCount += confirmedSuccessRows.length;
+    failureCount += explicitFailureRows.length;
+    uncertainCount += unresolvedRows.length;
     if (result?.error || isShopeeItemNotFoundError(result)) {
+      if (unresolvedRows.length > 0) {
+        uncertainCount -= unresolvedRows.length;
+        if (!isShopeeItemNotFoundError(result)) failureCount += unresolvedRows.length;
+      }
       const skus = extractSkusFromShopeeRows(rows).join(", ");
       const detail = extractShopeeStockPushErrorMessage(result);
       if (isShopeeItemNotFoundError(result) || result?.error === "product.error_item_not_found") {
@@ -152817,8 +152864,8 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
         });
       }
     }
-    if (!result?.error && !isShopeeItemNotFoundError(result) && (!failures.length || failures.every((f3) => !f3.failed_reason && !f3.error))) {
-      pushed += rows.length;
+    if (!result?.error && !isShopeeItemNotFoundError(result) && unresolvedRows.length === 0) {
+      pushed += confirmedSuccessRows.length;
     }
     processedInBatch++;
     await sleep(SHOPEE_PRODUCT_API_DELAY_MS2);
@@ -152836,7 +152883,18 @@ async function pushStockUpdatesToShopee(updatedProducts, requestedShopId) {
       if (!staleSkus.includes(sku)) staleSkus.push(sku);
     }
   }
-  return { ok: errors.length === 0, errors, warnings, pushed, staleSkus: [...new Set(staleSkus)] };
+  return {
+    ok: errors.length === 0 && uncertainCount === 0,
+    errors,
+    warnings,
+    pushed: successCount,
+    successCount,
+    failureCount,
+    skippedCount,
+    uncertainCount,
+    totalRows,
+    staleSkus: [...new Set(staleSkus)]
+  };
 }
 function getItemAvatarUrl(item) {
   const list = item?.image?.image_url_list;
@@ -167124,11 +167182,15 @@ async function startServer() {
           });
           return { next: page.next, report };
         });
-        startStockPushWorker(async ({ renew, beforeSend, record }) => {
+        startStockPushWorker(async ({ renew, beforeSend, record, setTotal }) => {
           let cursor = "";
+          let totalRows = 0;
+          await setTotal(totalRows);
           do {
             await renew();
             const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE, true);
+            totalRows += page.entries.length;
+            await setTotal(totalRows);
             for (const { id, row } of page.entries) {
               await renew();
               const shopId = String(row.shopId ?? "").trim();
@@ -167178,7 +167240,7 @@ async function startServer() {
                 await record({ outcome: "skipped", note: note("Li\xEAn k\u1EBFt \u0111\xE3 \u0111\u1ED5i ho\u1EB7c t\u1ED3n Kho g\u1ED1c kh\xF4ng h\u1EE3p l\u1EC7.") });
                 continue;
               }
-              await beforeSend();
+              await beforeSend(1);
               let result;
               try {
                 const apiPath = "/api/v2/product/update_stock";

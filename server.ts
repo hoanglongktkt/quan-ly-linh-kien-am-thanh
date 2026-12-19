@@ -9252,7 +9252,7 @@ function extractShopeeStockPushErrorMessage(resultOrErr: unknown, fallback = "L�
 async function pushStockUpdatesToShopee(
   updatedProducts: any[],
   requestedShopId?: string
-): Promise<{ ok: boolean; errors: string[]; warnings: string[]; pushed: number; staleSkus: string[] }> {
+): Promise<{ ok: boolean; errors: string[]; warnings: string[]; pushed: number; successCount: number; failureCount: number; skippedCount: number; uncertainCount: number; totalRows: number; staleSkus: string[] }> {
   const flattened = flattenProductsForStockSync(updatedProducts);
   const shopeeRows: any[] = [];
   for (const raw of flattened) {
@@ -9262,7 +9262,7 @@ async function pushStockUpdatesToShopee(
     }
   }
   if (shopeeRows.length === 0) {
-    return { ok: true, errors: [], warnings: [], pushed: 0, staleSkus: [] };
+    return { ok: true, errors: [], warnings: [], pushed: 0, successCount: 0, failureCount: 0, skippedCount: 0, uncertainCount: 0, totalRows: 0, staleSkus: [] };
   }
 
   const preferredShopId = resolveShopeeTokenShopId(requestedShopId);
@@ -9270,7 +9270,7 @@ async function pushStockUpdatesToShopee(
   if (!shopIdsForSync.length) {
     const msg = getShopeeUnauthorizedShopMessage();
     console.error(`[Shopee Stock Push] ${msg}`);
-    return { ok: false, errors: [msg], warnings: [], pushed: 0, staleSkus: [] };
+    return { ok: false, errors: [msg], warnings: [], pushed: 0, successCount: 0, failureCount: 0, skippedCount: 0, uncertainCount: 0, totalRows: 0, staleSkus: [] };
   }
 
   console.log(
@@ -9302,6 +9302,11 @@ async function pushStockUpdatesToShopee(
   const errors: string[] = [];
   const warnings: string[] = [];
   const staleSkus: string[] = [];
+  const totalRows = shopeeRows.length;
+  let successCount = 0;
+  let failureCount = 0;
+  let skippedCount = 0;
+  let uncertainCount = 0;
   let liveItemIds: Set<string> | null = null;
   const primaryShop =
     preferredShopId && tokenByShop.has(preferredShopId)
@@ -9331,6 +9336,7 @@ async function pushStockUpdatesToShopee(
     warnings.push(`item_id=${itemId} (SKU: ${skus.join(", ")}): ${detail}`);
     staleSkus.push(...skus);
     invalidItemIds.add(itemId);
+    skippedCount += rows.length;
   };
 
   const itemEntries = [...byItem.entries()];
@@ -9363,19 +9369,24 @@ async function pushStockUpdatesToShopee(
       continue;
     }
 
+    let preCheck: Awaited<ReturnType<typeof verifyShopeeItemExists>> | null = null;
     if (liveItemIds && !liveItemIds.has(itemId)) {
-      const verified = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
-      if (!verified.exists) {
+      preCheck = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+      if (!preCheck.exists) {
         markStaleItem(
           itemId,
           rows,
-          `Không còn trong danh sách Shopee (${verified.detail || "product.error_item_not_found"}) — đã bỏ qua đẩy tồn.`
+          `Không còn trong danh sách Shopee (${preCheck.detail || "product.error_item_not_found"}) — đã bỏ qua đẩy tồn.`
         );
         continue;
       }
     }
 
-    const preCheck = await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+    if (!preCheck) {
+      preCheck = liveItemIds?.has(itemId)
+        ? { exists: true, detail: "live_item_list" }
+        : await verifyShopeeItemExists(resolved.shopId, resolved.accessToken, itemId);
+    }
     if (!preCheck.exists) {
       markStaleItem(
         itemId,
@@ -9400,6 +9411,7 @@ async function pushStockUpdatesToShopee(
 
     const locationId = await resolveShopeeStockLocationId(resolved.shopId, resolved.accessToken);
     const stockList: ReturnType<typeof buildShopeeUpdateStockEntry>[] = [];
+    const stockRows: any[] = [];
     for (const p of rows) {
       let modelId = resolveShopeeModelIdForStockPush(p);
       // Tồn lấy từ Kho sản phẩm chính (Master Inventory) — field stock trên hàng đã flatten.
@@ -9430,13 +9442,16 @@ async function pushStockUpdatesToShopee(
           error: line,
           productId: p.id,
         });
+        skippedCount++;
         continue;
       }
       stockList.push(buildShopeeUpdateStockEntry(masterStock, modelId, locationId));
+      stockRows.push({ product: p, modelId: modelId == null ? '' : String(modelId) });
     }
 
     if (stockList.length === 0) {
       processedInBatch++;
+      skippedCount += rows.length - stockRows.length;
       await sleep(SHOPEE_PRODUCT_API_DELAY_MS);
       continue;
     }
@@ -9459,6 +9474,7 @@ async function pushStockUpdatesToShopee(
           productId: p.id,
         });
       }
+      uncertainCount += stockList.length;
       processedInBatch++;
       await sleep(SHOPEE_PRODUCT_API_DELAY_MS);
       if (processedInBatch % SHOPEE_PRODUCT_BATCH_SIZE === 0 && processedInBatch < itemEntries.length) {
@@ -9472,8 +9488,28 @@ async function pushStockUpdatesToShopee(
       result?.response?.failure_list ||
       result?.response?.stock_list?.filter?.((s: any) => s.failed_reason) ||
       [];
+    const successes: any[] = result?.response?.success_list || [];
+    const idOf = (value: any) => String(value?.model_id ?? '').replace(/^0$/, '');
+    const failureIds = new Set(failures.map(idOf).filter(Boolean));
+    const successIds = new Set(successes.map(idOf).filter(Boolean));
+    const hasModelRows = stockRows.some((row) => row.modelId);
+    const confirmedSuccessRows = hasModelRows
+      ? stockRows.filter((row) => row.modelId && successIds.has(row.modelId) && !failureIds.has(row.modelId))
+      : (successes.length > 0 && failures.length === 0 ? stockRows : []);
+    const explicitFailureRows = hasModelRows
+      ? stockRows.filter((row) => row.modelId && failureIds.has(row.modelId))
+      : (failures.length > 0 ? stockRows : []);
+    const unresolvedRows = stockRows.filter((row) => !confirmedSuccessRows.includes(row) && !explicitFailureRows.includes(row));
+    successCount += confirmedSuccessRows.length;
+    failureCount += explicitFailureRows.length;
+    uncertainCount += unresolvedRows.length;
 
     if (result?.error || isShopeeItemNotFoundError(result)) {
+      // Lỗi rõ ràng hoặc item đã mất không phải là kết quả chưa xác định.
+      if (unresolvedRows.length > 0) {
+        uncertainCount -= unresolvedRows.length;
+        if (!isShopeeItemNotFoundError(result)) failureCount += unresolvedRows.length;
+      }
       const skus = extractSkusFromShopeeRows(rows).join(", ");
       const detail = extractShopeeStockPushErrorMessage(result);
       if (isShopeeItemNotFoundError(result) || result?.error === "product.error_item_not_found") {
@@ -9514,8 +9550,8 @@ async function pushStockUpdatesToShopee(
       }
     }
 
-    if (!result?.error && !isShopeeItemNotFoundError(result) && (!failures.length || failures.every((f: any) => !f.failed_reason && !f.error))) {
-      pushed += rows.length;
+    if (!result?.error && !isShopeeItemNotFoundError(result) && unresolvedRows.length === 0) {
+      pushed += confirmedSuccessRows.length;
     }
 
     processedInBatch++;
@@ -9536,7 +9572,18 @@ async function pushStockUpdatesToShopee(
     }
   }
 
-  return { ok: errors.length === 0, errors, warnings, pushed, staleSkus: [...new Set(staleSkus)] };
+  return {
+    ok: errors.length === 0 && uncertainCount === 0,
+    errors,
+    warnings,
+    pushed: successCount,
+    successCount,
+    failureCount,
+    skippedCount,
+    uncertainCount,
+    totalRows,
+    staleSkus: [...new Set(staleSkus)],
+  };
 }
 
 // Shopee Sync Queue → services/stockSyncQueue.js (Phase 4)
@@ -29168,11 +29215,15 @@ async function startServer() {
           });
           return { next: page.next, report };
         });
-        startStockPushWorker(async ({ renew, beforeSend, record }) => {
+        startStockPushWorker(async ({ renew, beforeSend, record, setTotal }) => {
           let cursor = "";
+          let totalRows = 0;
+          await setTotal(totalRows);
           do {
             await renew();
             const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE, true);
+            totalRows += page.entries.length;
+            await setTotal(totalRows);
             for (const { id, row } of page.entries) {
               await renew();
               const shopId = String(row.shopId ?? "").trim();
@@ -29226,7 +29277,7 @@ async function startServer() {
                 await record({ outcome: "skipped", note: note("Liên kết đã đổi hoặc tồn Kho gốc không hợp lệ.") });
                 continue;
               }
-              await beforeSend();
+              await beforeSend(1);
               let result;
               try {
                 const apiPath = "/api/v2/product/update_stock";
