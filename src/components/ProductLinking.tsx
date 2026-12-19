@@ -236,7 +236,7 @@ interface ProductLinkingProps {
   shops: ConnectedShop[];
   onAddLog: (log: SyncLog) => void;
   onUpdateProduct: (product: Product, opts?: { save?: boolean }) => void;
-  onAddProduct?: (product: Product) => Product | void | Promise<Product | void>;
+  onAddProduct?: (product: Product, opts?: { includeInventory?: boolean }) => Product | void | Promise<Product | void>;
   onRefreshProducts?: (opts?: { page?: number; append?: boolean; pageSize?: number; forceRefresh?: boolean }) => Promise<void>;
 }
 
@@ -1351,100 +1351,77 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
       allListings: ChannelListing[],
       sourceListing: ChannelListing,
       variant: InitVariantRow,
-      variantIndex: number,
       variantCount: number
     ): ChannelListing | null => {
       const cid = String(sourceListing.channelId || '').trim();
       const itemFromCid = (cid.match(/(\d{6,})/) || [])[1] || '';
       const itemId = String(variant.itemId || sourceListing.itemId || itemFromCid || '').trim();
       const modelId = String(variant.modelId || '').trim();
+      const shopId = String(sourceListing.shopId || '').trim();
       const sameShop = (row: ChannelListing) =>
-        row.platform === sourceListing.platform &&
-        (row.shopName === sourceListing.shopName ||
-          (sourceListing.shopId && row.shopId === sourceListing.shopId));
+        row.platform === sourceListing.platform && (shopId
+          ? String(row.shopId || '').trim() === shopId
+          : Boolean(sourceListing.shopName && row.shopName === sourceListing.shopName));
 
+      // Không dùng SKU đã chỉnh để đoán đích khi đã có định danh phân loại.
       if (itemId && modelId) {
-        const targetChannelId = `${itemId}:${modelId}`;
-        const byChannel = allListings.find(
-          (row) => sameShop(row) && String(row.channelId) === targetChannelId
-        );
-        if (byChannel) return byChannel;
-        const byParts = allListings.find(
-          (row) =>
-            sameShop(row) &&
-            String(row.itemId || '') === itemId &&
-            String(row.modelId || '') === modelId
-        );
-        if (byParts) return byParts;
+        const matches = allListings.filter((row) => sameShop(row) && (
+          String(row.channelId) === `${itemId}:${modelId}` ||
+          (String(row.itemId || '') === itemId && String(row.modelId || '') === modelId)
+        ));
+        return matches.length === 1 ? matches[0] : null;
       }
 
-      const sku = variant.sku.trim();
-      if (sku) {
-        const bySku = allListings.find(
-          (row) => sameShop(row) && skusMatchLikeSearch(row.sku, sku)
-        );
-        if (bySku) return bySku;
-      }
-
-      if (variantCount === 1 || variantIndex === 0) {
-        return sourceListing;
-      }
-
-      return null;
+      if (variantCount === 1) return sourceListing;
+      const matches = allListings.filter((row) => sameShop(row) && skusMatchLikeSearch(row.sku, variant.sku));
+      return matches.length === 1 ? matches[0] : null;
     },
     []
   );
 
-  const delayInitApiGap = (ms = 200) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
   const linkInitListingToSavedProduct = useCallback(
-    async (listing: ChannelListing, savedProduct: Product): Promise<boolean> => {
-      const productId = String(savedProduct.id || '').trim();
-      if (!productId) return false;
+    async (listing: ChannelListing, savedProduct: Product): Promise<'linked' | 'metadata_failed'> => {
+      const productId = String(savedProduct.id).trim();
+      const listingId = String(listing.id || '').trim();
+      const token = localStorage.getItem('admin_token');
+      if (!listingId || !productId || !token) throw new Error('Thiếu thông tin để liên kết.');
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+      const res = await apiFetch('/api/mapping-products/manual-link', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          listingId,
+          masterProductId: productId,
+          linkedProductTitle: savedProduct.title,
+          linkedProductSku: savedProduct.sku,
+        }),
+      });
+      const data = await res.json();
+      const confirmed = normalizeListingRecord(data?.listing);
+      if (!res.ok || data?.success !== true || confirmed?.id !== listingId || confirmed.linkedProductId !== productId) {
+        throw new Error(data?.message || `Máy chủ chưa xác nhận liên kết (HTTP ${res.status}).`);
+      }
+      mergeListingIntoState(confirmed);
 
-      const updatedListing: ChannelListing = {
-        ...listing,
-        status: 'success',
-        linkedProductId: productId,
-        linkedProductTitle: savedProduct.title,
-        linkedProductSku: savedProduct.sku,
-        linkedProduct: { id: productId, title: savedProduct.title, sku: savedProduct.sku },
-        sku: listing.sku || savedProduct.sku,
-        syncError: undefined,
-        linkBroken: false,
-      };
-
-      const persisted = await persistListings([updatedListing]);
-      if (!persisted?.[0]) return false;
-      mergeListingIntoState(persisted[0]);
+      const patched = applyProductChannelLink(savedProduct, confirmed);
+      const fields = ['channels', 'shopeeId', 'shopeeItemId', 'shopeeModelId', 'tiktokId', 'wooId'] as const;
+      const changedFields = fields.filter((field) => patched[field] !== undefined && patched[field] !== savedProduct[field]);
+      if (!changedFields.length) return 'linked';
 
       try {
-        const token = localStorage.getItem('admin_token');
-        if (token) {
-          const patched = applyProductChannelLink(savedProduct, listing);
-          await apiFetch(`/api/products/${encodeURIComponent(productId)}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              channels: patched.channels,
-              shopeeId: patched.shopeeId,
-              shopeeItemId: patched.shopeeItemId,
-              shopeeModelId: patched.shopeeModelId,
-              tiktokId: patched.tiktokId,
-              wooId: patched.wooId,
-            }),
-          });
-        }
-      } catch (err) {
-        console.warn('[ProductLinking] patch channel link after init failed', err);
+        const patchRes = await apiFetch(`/api/products/${encodeURIComponent(productId)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(Object.fromEntries(changedFields.map((field) => [field, patched[field]]))),
+        });
+        const result = await patchRes.json();
+        if (!patchRes.ok || result?.success !== true || String(result.id) !== productId) return 'metadata_failed';
+        return 'linked';
+      } catch {
+        return 'metadata_failed';
       }
-
-      return true;
     },
-    [mergeListingIntoState, persistListings]
+    [mergeListingIntoState]
   );
 
   const handleConfirmInitToWarehouse = async () => {
@@ -1459,6 +1436,13 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
         ? [initListing.platform as 'shopee' | 'tiktok' | 'woocommerce']
         : ['shopee'];
 
+      const targets = initVariants.map((row) => initAutoLink
+        ? resolveListingForInitVariant(listings, initListing, row, totalSteps)
+        : null);
+      const targetCounts = new Map<string, number>();
+      for (const target of targets) {
+        if (target?.id) targetCounts.set(target.id, (targetCounts.get(target.id) || 0) + 1);
+      }
       const createdProducts: Product[] = initVariants.map((row, idx) => {
         const baseTitle = initTitle.trim();
         const title = initVariants.length > 1 ? `${baseTitle} - ${row.label}` : baseTitle;
@@ -1470,7 +1454,7 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
           const itemFromCid = (cid.match(/(\d{6,})/) || [])[1] || '';
           shopeeItemId = String(row.itemId || initListing.itemId || itemFromCid || '').trim() || undefined;
           shopeeModelId = String(row.modelId || '').trim() || undefined;
-          if (!shopeeModelId && cid.includes(':')) {
+          if (!shopeeModelId && cid.includes(':') && (!initAutoLink || totalSteps === 1)) {
             const modelPart = cid.split(':')[1];
             shopeeModelId = (String(modelPart).match(/(\d+)/) || [])[1] || modelPart || undefined;
           }
@@ -1478,7 +1462,7 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
             ? `${shopeeItemId}:${shopeeModelId}`
             : shopeeItemId || cid;
         }
-        return {
+        const product: Product = {
           id: `prod-imported-${Date.now()}-${idx}`,
           title,
           sku: row.sku.trim() || `SP-${initListing.channelId}-${idx}`,
@@ -1498,22 +1482,24 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
           tiktokId: initListing.platform === 'tiktok' ? initListing.channelId : undefined,
           lastSynced: new Date().toISOString(),
         };
+        const target = targets[idx];
+        return target?.id && targetCounts.get(target.id) === 1 &&
+          !(target.status === 'success' && target.linkedProductId)
+          ? applyProductChannelLink(product, target)
+          : product;
       });
 
       // Bước 1: Lưu tuần tự từng phiên bản vào Kho gốc — mỗi SKU có try/catch riêng.
-      const savedProducts: Product[] = [];
+      const savedProducts: { product: Product; target: ChannelListing | null }[] = [];
       let createFailed = 0;
       setInitSubmitProgress({ phase: 'creating', current: 0, total: totalSteps });
       for (let idx = 0; idx < createdProducts.length; idx++) {
         const p = createdProducts[idx];
         setInitSubmitProgress({ phase: 'creating', current: idx + 1, total: totalSteps });
         try {
-          if (onAddProduct) {
-            const saved = await onAddProduct(p);
-            savedProducts.push(saved && saved.id ? saved : p);
-          } else {
-            savedProducts.push(p);
-          }
+          const saved = await onAddProduct?.(p, { includeInventory: false });
+          if (!saved || !saved.id) throw new Error('Máy chủ chưa xác nhận SKU đã được lưu.');
+          savedProducts.push({ product: saved, target: targets[idx] });
         } catch (err) {
           createFailed += 1;
           console.warn('[ProductLinking] init create SKU failed:', p.sku, err);
@@ -1526,35 +1512,23 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
             message: `Khởi tạo SKU [${p.sku}] thất bại: ${err instanceof Error ? err.message : String(err)}`,
           });
         }
-        if (idx < createdProducts.length - 1) {
-          await delayInitApiGap();
-        }
       }
 
-      // Bước 2: Liên kết tuần tự từng SKU — chỉ chạy sau khi Kho đã lưu xong từng dòng.
+      // Giữ đúng đích của dòng gốc kể cả khi SKU trước đó tạo thất bại.
       let linkedCount = 0;
       let linkFailed = 0;
+      let metadataFailed = 0;
       if (initAutoLink && savedProducts.length > 0) {
-        setInitSubmitProgress({ phase: 'linking', current: 0, total: savedProducts.length });
         for (let idx = 0; idx < savedProducts.length; idx++) {
-          const savedProduct = savedProducts[idx];
-          const variant = initVariants[idx];
+          const { product: savedProduct, target } = savedProducts[idx];
           setInitSubmitProgress({ phase: 'linking', current: idx + 1, total: savedProducts.length });
           try {
-            const targetListing = variant
-              ? resolveListingForInitVariant(listings, initListing, variant, idx, initVariants.length)
-              : initListing;
-            if (!targetListing) {
-              linkFailed += 1;
-              console.warn('[ProductLinking] init link skipped — no listing for variant:', savedProduct.sku);
-              continue;
+            if (!target?.id || targetCounts.get(target.id) !== 1) {
+              throw new Error('Không xác định được một phân loại sàn duy nhất.');
             }
-            const linked = await linkInitListingToSavedProduct(targetListing, savedProduct);
-            if (linked) {
-              linkedCount += 1;
-            } else {
-              linkFailed += 1;
-            }
+            const result = await linkInitListingToSavedProduct(target, savedProduct);
+            linkedCount += 1;
+            if (result === 'metadata_failed') metadataFailed += 1;
           } catch (err) {
             linkFailed += 1;
             console.warn('[ProductLinking] init link SKU failed:', savedProduct.sku, err);
@@ -1567,35 +1541,27 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
               message: `Liên kết SKU [${savedProduct.sku}] thất bại: ${err instanceof Error ? err.message : String(err)}`,
             });
           }
-          if (idx < savedProducts.length - 1) {
-            await delayInitApiGap();
-          }
         }
       }
 
       const createdOk = savedProducts.length;
-      if (initAutoLink && createdOk > 0) {
-        if (linkedCount === createdOk) {
-          showToast(`🎉 Đã tạo ${createdOk} phiên bản và liên kết đầy đủ "${initTitle}" về Kho gốc!`);
-        } else if (linkedCount > 0) {
-          showToast(
-            `Đã tạo ${createdOk} phiên bản (${createFailed} lỗi tạo). Liên kết ${linkedCount}/${createdOk} SKU — ${linkFailed} SKU cần liên kết thủ công.`
-          );
-        } else {
-          showToast('Đã tạo sản phẩm về Kho nhưng liên kết tự động thất bại. Vui lòng liên kết thủ công.');
-        }
-      } else {
-        showToast(`🎉 Đã tạo ${createdOk} phiên bản sản phẩm "${initTitle}" về Kho gốc!`);
-      }
+      const summary = [
+        `Đã tạo ${createdOk}/${totalSteps} phiên bản về Kho gốc`,
+        ...(createFailed ? [`${createFailed} lỗi tạo`] : []),
+        ...(initAutoLink ? [`đã liên kết ${linkedCount}/${createdOk}`] : []),
+        ...(linkFailed ? [`${linkFailed} SKU cần kiểm tra liên kết`] : []),
+        ...(metadataFailed ? [`${metadataFailed} SKU đã liên kết nhưng chưa cập nhật thông tin kênh trong kho`] : []),
+      ].join(' — ');
+      showToast(`${summary}.`);
 
-      void loadMasterCatalog();
+      if (createdOk > 0) void loadMasterCatalog();
       onAddLog({
         id: `log-${Date.now()}`,
         timestamp: new Date().toISOString(),
         channel: (initListing.platform === 'lazada' ? 'shopee' : initListing.platform) as 'shopee' | 'tiktok' | 'woocommerce',
         type: 'product_sync',
-        status: createFailed > 0 || linkFailed > 0 ? 'failed' : 'success',
-        message: `Khởi tạo sàn [ID: ${initListing.channelId}] — tạo ${createdOk}/${totalSteps}, liên kết ${linkedCount}/${savedProducts.length}.`,
+        status: createdOk === 0 || createFailed > 0 || linkFailed > 0 || metadataFailed > 0 ? 'failed' : 'success',
+        message: `Khởi tạo sàn [ID: ${initListing.channelId}] — ${summary}.`,
       });
 
       setInitListing(null);

@@ -51,7 +51,7 @@ import {
 
 interface ProductListProps {
   products: Product[];
-  onAddProduct: (product: Product) => void | Promise<Product | void>;
+  onAddProduct: (product: Product, opts?: { includeInventory?: boolean }) => void | Promise<Product | void>;
   onUpdateProduct: (product: Product, opts?: { save?: boolean }) => void | Promise<any>;
   onDeleteProduct: (id: string, target: InventoryDeleteTarget) => Promise<void>;
   onReplaceProducts?: (products: Product[]) => void;

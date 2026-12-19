@@ -2092,7 +2092,7 @@ export default function App() {
   };
 
   // 3. Actions handlers
-  const handleAddProduct = async (prod: Product): Promise<Product> => {
+  const handleAddProduct = async (prod: Product, opts?: { includeInventory?: boolean }): Promise<Product> => {
     const token = localStorage.getItem('admin_token');
     if (!token) {
       throw new Error('Chưa đăng nhập.');
@@ -2102,7 +2102,7 @@ export default function App() {
       const response = await fetch('/api/products', {
         method: 'POST',
         headers: apiAuthHeaders(),
-        body: JSON.stringify(prod),
+        body: JSON.stringify(opts?.includeInventory === false ? { ...prod, includeInventory: false } : prod),
       });
       const saved = await response.json().catch(() => ({}));
       if (!response.ok || saved?.success === false) {
@@ -2115,7 +2115,14 @@ export default function App() {
       }
 
       // Hiển thị ngay từ phản hồi server sau khi lưu DB.
-      if (Array.isArray(saved?.localInventory)) {
+      if (opts?.includeInventory === false) {
+        const created = saved?.product as Product | undefined;
+        if (saved?.success !== true || !created?.id || !Array.isArray(created.channels)) {
+          throw new Error('Máy chủ không xác nhận sản phẩm vừa tạo. Kiểm tra kho trước khi thử lại.');
+        }
+        setProducts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+        prod = created;
+      } else if (Array.isArray(saved?.localInventory)) {
         setProducts(saved.localInventory);
         prod = {
           id: saved.id,
