@@ -2069,6 +2069,41 @@ export async function loadMappingListingsForApiFromStore(opts?: {
   };
 }
 
+export async function loadShopeeStockAlertPage(after: string, limit: number) {
+  requireMongo();
+  const isLinked = (row: Record<string, unknown>) => row.platform === "shopee" && row.linkBroken !== true
+    && String(row.linkedProductId ?? "").trim() !== "";
+  let entries: Array<{ id: string; row: Record<string, unknown> }>;
+  if (isProductsDiskMode()) {
+    entries = readChannelListingsFromDisk()
+      .filter(isLinked)
+      .map((row) => ({ id: String(row.id ?? ""), row }))
+      .filter(({ id }) => id > after)
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      .slice(0, limit + 1);
+  } else {
+    const docs = await ChannelListingModel.find({
+      _id: { $gt: after }, platform: "shopee", linkedProductId: { $type: "string", $ne: "" },
+      "data.linkBroken": { $ne: true },
+    }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.itemId": 1, "data.modelId": 1 })
+      .sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6000).lean();
+    entries = docs.map((doc) => ({ id: doc._id, row: { ...doc.data, linkedProductId: doc.linkedProductId, sku: doc.sku } }));
+  }
+  const page = entries.slice(0, limit);
+  const ids = [...new Set(page.map(({ row }) => String(row.linkedProductId ?? "").trim()).filter(Boolean))];
+  let products: Awaited<ReturnType<typeof loadProductsByIdsFromStore>> = [];
+  if (ids.length && isProductsDiskMode()) products = loadProductsByIdsFromDisk(ids);
+  else if (ids.length) {
+    const docs = await ProductModel.find({ $or: [
+      { _id: { $in: ids } }, { "data.id": { $in: ids } },
+      { "data.children.id": { $in: ids } }, { "data.children_models.id": { $in: ids } },
+    ] }).select({ ...MAPPING_PRODUCT_SELECT, "data.stock": 1, "data.children.stock": 1, "data.children_models.stock": 1 })
+      .maxTimeMS(6000).lean();
+    products = docsToProducts(docs);
+  }
+  return { listings: page.map(({ row }) => row), products, next: entries.length > limit ? page.at(-1)!.id : "" };
+}
+
 export async function countProducts(): Promise<number> {
   if (isProductsDiskMode()) return countProductsOnDisk();
   requireMongo();

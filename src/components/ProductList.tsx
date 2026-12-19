@@ -19,6 +19,7 @@ import { buildShopeeSyncPayload } from '../utils/shopeeSyncPayload';
 import { clearInventoryBrowserCache } from '../utils/catalogStorage';
 import { useWindowVirtualRange } from '../hooks/useWindowVirtualRange';
 import InlineCommitInput from './InlineCommitInput';
+import ShopeeStockAlerts from './ShopeeStockAlerts';
 import { 
   Plus, 
   Search, 
@@ -1267,6 +1268,7 @@ export default function ProductList({
                 <RefreshCw className="w-3.5 h-3.5 text-white" style={{ animationDuration: isInitializing ? '2s' : '0s' }} />
                 <span>Khởi tạo từ sàn</span>
               </button>
+              <ShopeeStockAlerts />
             </div>
           </div>
 

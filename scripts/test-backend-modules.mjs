@@ -30,6 +30,26 @@ import { shouldCreateProcessedCancelAlert } from "../modules/orders/processedCan
 import { createProduct, deleteProduct, initProductsController } from "../controllers/productsController.js";
 
 import { buildCancelReturnCarrierFilter } from "../src/utils/shippingCarrier.ts";
+import { compareStockAlertPage } from "../modules/shopee-sync/stockAlerts.ts";
+
+test('đối soát tồn phân biệt số 0, thiếu dữ liệu và cùng SKU ở nhiều shop', async () => {
+  const listings = [1, 2, 3, 4].map((shopId) => ({ shopId, itemId: 9, linkedProductId: 'local', sku: 'SKU-1' }));
+  const products = [{ id: 'local', stock: 7 }];
+  const report = await compareStockAlertPage(listings, products, {
+    token: async (shopId) => `test-${shopId}`,
+    items: async (shopId) => {
+      if (shopId === '4') throw new Error('timeout');
+      const stock = { '1': 0, '2': 7 }[shopId];
+      return { response: { item_list: [{ item_id: 9, has_model: false,
+        stock_info_v2: { summary_info: { total_available_stock: stock } } }] } };
+    },
+    models: async () => { assert.fail('Sản phẩm đơn không cần gọi danh sách phân loại'); },
+  });
+  assert.equal(report.scanned, 4);
+  assert.deepEqual(report.alerts.map(({ shopId, shopeeStock }) => [shopId, shopeeStock]), [['1', 0]]);
+  assert.deepEqual(report.issues.map(({ shopId, shopeeStock }) => [shopId, shopeeStock]), [['3', null], ['4', null]]);
+  assert.equal(products[0].stock, 7);
+});
 
 function matchesCarrierQuery(doc, filter) {
   return Object.entries(filter).every(([path, condition]) => {

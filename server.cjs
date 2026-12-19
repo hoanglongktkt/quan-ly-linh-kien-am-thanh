@@ -60508,7 +60508,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID3 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID4 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -60781,7 +60781,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary = await randomUUID3();
+          const boundary = await randomUUID4();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary));
         } else if (shouldDirectlyPassData) {
@@ -87980,6 +87980,36 @@ async function loadMappingListingsForApiFromStore(opts) {
     pageSize: paged ? pageSize : listings.length,
     hasMore: paged ? skip + listings.length < effectiveTotal : listings.length >= MAPPING_LISTINGS_HARD_CAP
   };
+}
+async function loadShopeeStockAlertPage(after, limit) {
+  requireMongo();
+  const isLinked = (row) => row.platform === "shopee" && row.linkBroken !== true && String(row.linkedProductId ?? "").trim() !== "";
+  let entries;
+  if (isProductsDiskMode()) {
+    entries = readChannelListingsFromDisk().filter(isLinked).map((row) => ({ id: String(row.id ?? ""), row })).filter(({ id }) => id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, limit + 1);
+  } else {
+    const docs = await ChannelListingModel.find({
+      _id: { $gt: after },
+      platform: "shopee",
+      linkedProductId: { $type: "string", $ne: "" },
+      "data.linkBroken": { $ne: true }
+    }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.itemId": 1, "data.modelId": 1 }).sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6e3).lean();
+    entries = docs.map((doc) => ({ id: doc._id, row: { ...doc.data, linkedProductId: doc.linkedProductId, sku: doc.sku } }));
+  }
+  const page = entries.slice(0, limit);
+  const ids = [...new Set(page.map(({ row }) => String(row.linkedProductId ?? "").trim()).filter(Boolean))];
+  let products = [];
+  if (ids.length && isProductsDiskMode()) products = loadProductsByIdsFromDisk(ids);
+  else if (ids.length) {
+    const docs = await ProductModel.find({ $or: [
+      { _id: { $in: ids } },
+      { "data.id": { $in: ids } },
+      { "data.children.id": { $in: ids } },
+      { "data.children_models.id": { $in: ids } }
+    ] }).select({ ...MAPPING_PRODUCT_SELECT, "data.stock": 1, "data.children.stock": 1, "data.children_models.stock": 1 }).maxTimeMS(6e3).lean();
+    products = docsToProducts(docs);
+  }
+  return { listings: page.map(({ row }) => row), products, next: entries.length > limit ? page.at(-1).id : "" };
 }
 async function countProducts() {
   if (isProductsDiskMode()) return countProductsOnDisk();
@@ -129664,9 +129694,196 @@ var webhookLimiter = rate_limit_default({
   }
 });
 
-// models/User.js
+// modules/shopee-sync/stockAlerts.ts
+var STOCK_ALERT_PAGE_SIZE = 12;
+var STOCK_ALERT_SAMPLE_SIZE = 50;
+var emptyStockAlertReport = () => ({
+  scanned: 0,
+  mismatches: 0,
+  unreadable: 0,
+  alerts: [],
+  issues: []
+});
+function stockNumber(value) {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value.trim()))) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+function numericId(value) {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return "";
+  const id = String(value ?? "").trim();
+  return /^[1-9]\d*$/.test(id) ? id : "";
+}
+function readShopeeAvailableStock(row) {
+  const v2 = row.stock_info_v2;
+  if (v2?.summary_info?.total_available_stock != null) return stockNumber(v2.summary_info.total_available_stock);
+  if (v2?.seller_stock?.length) return v2.seller_stock.length === 1 ? stockNumber(v2.seller_stock[0]?.stock) : null;
+  if (row.stock_info?.length) return row.stock_info.length === 1 ? stockNumber(row.stock_info[0]?.current_stock) : null;
+  return stockNumber(row.stock ?? row.normal_stock);
+}
+function childrenOf(row) {
+  return Array.isArray(row.children) && row.children.length ? row.children : Array.isArray(row.children_models) ? row.children_models : [];
+}
+async function compareStockAlertPage(listings, products, api) {
+  const result = emptyStockAlertReport();
+  result.scanned = listings.length;
+  const localById = /* @__PURE__ */ new Map();
+  for (const product of products) {
+    for (const row of [product, ...childrenOf(product)]) {
+      const id = String(row.id ?? "").trim();
+      if (id) localById.set(id, localById.has(id) ? null : row);
+    }
+  }
+  const byShop = /* @__PURE__ */ new Map();
+  for (const listing of listings) {
+    const shopId = numericId(listing.shopId);
+    const itemId = numericId(listing.itemId);
+    const modelId = numericId(listing.modelId);
+    const hasInvalidModel = !["", "0"].includes(String(listing.modelId ?? "").trim()) && !modelId;
+    const local = localById.get(String(listing.linkedProductId ?? "").trim());
+    const localStock = local && childrenOf(local).length === 0 ? stockNumber(local.stock) : null;
+    const alert = { shopId, itemId, modelId, localStock, shopeeStock: null, sku: String(listing.sku ?? "").slice(0, 100) };
+    if (!shopId || !itemId || hasInvalidModel || localStock === null) {
+      result.issues.push({ ...alert, reason: "Thi\u1EBFu th\xF4ng tin li\xEAn k\u1EBFt ho\u1EB7c t\u1ED3n Kho g\u1ED1c h\u1EE3p l\u1EC7." });
+      continue;
+    }
+    if (!byShop.has(shopId)) byShop.set(shopId, /* @__PURE__ */ new Map());
+    const byItem = byShop.get(shopId);
+    if (!byItem.has(itemId)) byItem.set(itemId, []);
+    byItem.get(itemId).push(alert);
+  }
+  for (const [shopId, byItem] of byShop) {
+    let token;
+    let items = [];
+    try {
+      token = await api.token(shopId);
+      if (token) {
+        const response = await api.items(shopId, token, [...byItem.keys()]);
+        if (!response?.error && Array.isArray(response?.response?.item_list)) items = response.response.item_list;
+      }
+    } catch {
+    }
+    for (const [itemId, rows] of byItem) {
+      const item = items.find((entry) => numericId(entry?.item_id) === itemId);
+      let models = [];
+      if (token && item && rows.some((row) => row.modelId)) {
+        try {
+          const response = await api.models(shopId, token, itemId);
+          const list = response?.response?.model ?? response?.response?.model_list;
+          if (!response?.error && Array.isArray(list)) models = list;
+        } catch {
+        }
+      }
+      for (const row of rows) {
+        const remote = row.modelId ? models.find((model) => numericId(model?.model_id) === row.modelId) : item?.has_model === false ? item : void 0;
+        const shopeeStock = remote ? readShopeeAvailableStock(remote) : null;
+        if (shopeeStock === null) result.issues.push({ ...row, reason: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c t\u1ED3n Shopee cho \u0111\xFAng shop, s\u1EA3n ph\u1EA9m ho\u1EB7c ph\xE2n lo\u1EA1i." });
+        else if (shopeeStock !== row.localStock) result.alerts.push({ ...row, shopeeStock });
+      }
+    }
+  }
+  result.mismatches = result.alerts.length;
+  result.unreadable = result.issues.length;
+  return result;
+}
+function mergeStockAlertReports(previous, page) {
+  return {
+    scanned: previous.scanned + page.scanned,
+    mismatches: previous.mismatches + page.mismatches,
+    unreadable: previous.unreadable + page.unreadable,
+    alerts: [...previous.alerts, ...page.alerts].slice(0, STOCK_ALERT_SAMPLE_SIZE),
+    issues: [...previous.issues, ...page.issues].slice(0, STOCK_ALERT_SAMPLE_SIZE)
+  };
+}
+
+// modules/shopee-sync/stockAlertMonitor.ts
 var import_mongoose15 = __toESM(require("mongoose"), 1);
-var userSchema = new import_mongoose15.default.Schema({
+var import_node_crypto10 = require("node:crypto");
+var KEY = "shopee_stock_alert_monitor";
+var TICK_MS = 3e4;
+var LEASE_MS = 10 * 6e4;
+var RESCAN_MS = 5 * 6e4;
+function stateCollection() {
+  const db = import_mongoose15.default.connection.db;
+  if (!db || import_mongoose15.default.connection.readyState !== 1) throw new Error("Kho d\u1EEF li\u1EC7u ch\u01B0a s\u1EB5n s\xE0ng.");
+  return db.collection("meta");
+}
+async function getStockAlertStatus() {
+  const state = await stateCollection().findOne({ _id: KEY }, { timeoutMS: 5e3 });
+  return {
+    enabled: state?.enabled === true,
+    checkedAt: state?.checkedAt ?? null,
+    scanning: !!state?.enabled && (!!state.cursor || (state.leaseUntil?.getTime() ?? 0) > Date.now()),
+    progress: state?.progress ?? null,
+    report: state?.report ?? null,
+    error: state?.error ?? null
+  };
+}
+async function setStockAlertEnabled(enabled2) {
+  const coll = stateCollection();
+  await coll.updateOne({ _id: KEY }, { $setOnInsert: { enabled: false, revision: (0, import_node_crypto10.randomUUID)(), nextAt: /* @__PURE__ */ new Date(0) } }, { upsert: true, timeoutMS: 5e3 });
+  await coll.updateOne({ _id: KEY, enabled: !enabled2 }, {
+    $set: { enabled: enabled2, revision: (0, import_node_crypto10.randomUUID)(), nextAt: /* @__PURE__ */ new Date(0) },
+    // Giữ lease đang chạy để bật lại không tạo hai lô gọi API cùng lúc.
+    $unset: { cursor: "", progress: "", report: "", checkedAt: "", error: "" }
+  }, { timeoutMS: 5e3 });
+  return getStockAlertStatus();
+}
+function startStockAlertMonitor(readPage) {
+  let running = false;
+  let warned = false;
+  const tick = async () => {
+    if (running || import_mongoose15.default.connection.readyState !== 1) return;
+    running = true;
+    try {
+      const coll = stateCollection();
+      const now = /* @__PURE__ */ new Date();
+      const owner = (0, import_node_crypto10.randomUUID)();
+      const state = await coll.findOneAndUpdate({
+        _id: KEY,
+        enabled: true,
+        nextAt: { $lte: now },
+        $or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lte: now } }]
+      }, { $set: { owner, leaseUntil: new Date(now.getTime() + LEASE_MS) } }, { returnDocument: "after", timeoutMS: 5e3 });
+      if (state) {
+        const guard = { _id: KEY, owner, enabled: true, revision: state.revision };
+        try {
+          const page = await readPage(state.cursor ?? "");
+          const report = mergeStockAlertReports(state.progress ?? emptyStockAlertReport(), page.report);
+          if (page.next) {
+            await coll.updateOne(guard, {
+              $set: { cursor: page.next, progress: report, nextAt: new Date(Date.now() + TICK_MS) },
+              $unset: { error: "" }
+            }, { timeoutMS: 5e3 });
+          } else {
+            await coll.updateOne(guard, {
+              $set: { report, checkedAt: /* @__PURE__ */ new Date(), nextAt: new Date(Date.now() + RESCAN_MS) },
+              $unset: { cursor: "", progress: "", error: "" }
+            }, { timeoutMS: 5e3 });
+          }
+        } catch {
+          await coll.updateOne(guard, { $set: {
+            error: "Ch\u01B0a ho\xE0n t\u1EA5t \u0111\u1ED1i so\xE1t. H\u1EC7 th\u1ED1ng s\u1EBD th\u1EED l\u1EA1i sau.",
+            nextAt: new Date(Date.now() + RESCAN_MS)
+          } }, { timeoutMS: 5e3 });
+        } finally {
+          await coll.updateOne({ _id: KEY, owner }, { $unset: { owner: "", leaseUntil: "" } }, { timeoutMS: 5e3 });
+        }
+      }
+      warned = false;
+    } catch {
+      if (!warned) console.warn("[StockAlerts] Kh\xF4ng \u0111\u1ECDc ho\u1EB7c l\u01B0u \u0111\u01B0\u1EE3c tr\u1EA1ng th\xE1i \u0111\u1ED1i so\xE1t.");
+      warned = true;
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(() => void tick(), TICK_MS).unref();
+}
+
+// models/User.js
+var import_mongoose16 = __toESM(require("mongoose"), 1);
+var userSchema = new import_mongoose16.default.Schema({
   username: {
     type: String,
     required: true,
@@ -129792,7 +130009,7 @@ userSchema.methods.hasAnyPermission = function(permissions) {
   if (!Array.isArray(permissions)) return false;
   return permissions.some((p) => this.hasPermission(p));
 };
-var User = import_mongoose15.default.model("User", userSchema);
+var User = import_mongoose16.default.model("User", userSchema);
 var User_default = User;
 
 // middlewares/rbac.js
@@ -129849,18 +130066,18 @@ function corsMiddleware(req, res, next) {
 var cors_default = corsMiddleware;
 
 // middlewares/dbReady.js
-var import_mongoose16 = __toESM(require("mongoose"), 1);
+var import_mongoose17 = __toESM(require("mongoose"), 1);
 function dbReadyMiddleware(req, res, next) {
   const pathName = String(req.path || req.originalUrl || "").split("?")[0];
   if (!pathName.startsWith("/api/")) return next();
   const allowWithoutDb = pathName === "/api/login" || pathName.startsWith("/api/health") || pathName.startsWith("/api/auth/") || pathName === "/api/shopee/callback" || pathName === "/api/shopee/oauth/complete" || pathName === "/api/shopee/webhook" || pathName === "/api/tiktok/callback" || pathName.startsWith("/api/public/") || pathName.startsWith("/api/shopee/ship-order") || pathName === "/api/shopee/print-document";
   if (allowWithoutDb) return next();
-  if (import_mongoose16.default.connection.readyState !== 1) {
+  if (import_mongoose17.default.connection.readyState !== 1) {
     return res.status(503).json({
       success: false,
       message: "Database \u0111ang k\u1EBFt n\u1ED1i, vui l\xF2ng th\u1EED l\u1EA1i sau",
       error: "database_connecting",
-      readyState: import_mongoose16.default.connection.readyState
+      readyState: import_mongoose17.default.connection.readyState
     });
   }
   return next();
@@ -134527,7 +134744,7 @@ var import_express22 = __toESM(require_express2(), 1);
 // controllers/ordersController.js
 var import_fs23 = __toESM(require("fs"), 1);
 var import_path23 = __toESM(require("path"), 1);
-var import_mongoose17 = __toESM(require("mongoose"), 1);
+var import_mongoose18 = __toESM(require("mongoose"), 1);
 init_appPaths();
 
 // utils/orderPdfAvailability.js
@@ -136698,7 +136915,7 @@ function docHasValidTracking(doc) {
 var GHOST_ORDER_SNS = ["261001FRS927QE", "261001F7MD71RC", "261001F4MQ09N9"];
 async function deleteGhostOrders(_req, res) {
   try {
-    const Order2 = import_mongoose17.default.models.Order;
+    const Order2 = import_mongoose18.default.models.Order;
     if (!isMongoReady() || !Order2) {
       return res.status(503).json({
         success: false,
@@ -136736,14 +136953,14 @@ async function migrateTrackingFlag(_req, res) {
     batches: 0
   };
   try {
-    if (!isMongoReady() || import_mongoose17.default.connection.readyState !== 1 || !import_mongoose17.default.connection.db) {
+    if (!isMongoReady() || import_mongoose18.default.connection.readyState !== 1 || !import_mongoose18.default.connection.db) {
       return res.status(503).json({
         success: false,
         error: "mongodb_not_ready",
         message: "MongoDB ch\u01B0a s\u1EB5n s\xE0ng."
       });
     }
-    const col = import_mongoose17.default.connection.db.collection("orders");
+    const col = import_mongoose18.default.connection.db.collection("orders");
     while (stats.batches < MIGRATE_TRACKING_MAX_BATCHES) {
       const docs = await col.find({ has_tracking: { $exists: false } }).project({
         _id: 1,
@@ -136817,14 +137034,14 @@ function nestedStubIsUnpaid(nested) {
 async function healCorruptedFlags(_req, res) {
   let healedCount = 0;
   try {
-    if (!isMongoReady() || import_mongoose17.default.connection.readyState !== 1 || !import_mongoose17.default.connection.db) {
+    if (!isMongoReady() || import_mongoose18.default.connection.readyState !== 1 || !import_mongoose18.default.connection.db) {
       return res.status(503).json({
         success: false,
         error: "mongodb_not_ready",
         healedCount: 0
       });
     }
-    const col = import_mongoose17.default.connection.db.collection("orders");
+    const col = import_mongoose18.default.connection.db.collection("orders");
     let batches = 0;
     while (batches < HEAL_CORRUPT_MAX_BATCHES) {
       const docs = await col.find(HEAL_CORRUPT_FILTER).project({
@@ -141346,23 +141563,23 @@ async function parseOrderAddress(req, res) {
 }
 
 // controllers/orderDraftsController.js
-var import_node_crypto10 = require("node:crypto");
-var import_mongoose19 = __toESM(require("mongoose"), 1);
+var import_node_crypto11 = require("node:crypto");
+var import_mongoose20 = __toESM(require("mongoose"), 1);
 
 // models/OrderDraft.js
-var import_mongoose18 = __toESM(require("mongoose"), 1);
-var schema = new import_mongoose18.default.Schema({
+var import_mongoose19 = __toESM(require("mongoose"), 1);
+var schema = new import_mongoose19.default.Schema({
   _id: String,
   number: { type: String, required: true },
   kind: { type: String, enum: ["pos", "manual"], required: true },
   state: { type: String, enum: ["draft", "converting", "converted"], default: "draft" },
   version: { type: Number, default: 1 },
-  payload: import_mongoose18.default.Schema.Types.Mixed,
-  formState: import_mongoose18.default.Schema.Types.Mixed,
-  storeInfo: import_mongoose18.default.Schema.Types.Mixed,
-  result: import_mongoose18.default.Schema.Types.Mixed
+  payload: import_mongoose19.default.Schema.Types.Mixed,
+  formState: import_mongoose19.default.Schema.Types.Mixed,
+  storeInfo: import_mongoose19.default.Schema.Types.Mixed,
+  result: import_mongoose19.default.Schema.Types.Mixed
 }, { timestamps: true, bufferCommands: false, autoIndex: false, collection: "order_drafts" });
-var OrderDraft_default = import_mongoose18.default.models.OrderDraft || import_mongoose18.default.model("OrderDraft", schema);
+var OrderDraft_default = import_mongoose19.default.models.OrderDraft || import_mongoose19.default.model("OrderDraft", schema);
 
 // controllers/orderDraftsController.js
 var text = (v, max = 1e3) => String(v ?? "").trim().slice(0, max);
@@ -141389,7 +141606,7 @@ var publicDraft = (doc) => {
   return { ...rest, id: _id };
 };
 function ready(res) {
-  if (import_mongoose19.default.connection.readyState === 1) return true;
+  if (import_mongoose20.default.connection.readyState === 1) return true;
   res.status(503).json({ success: false, error: "Ch\u01B0a k\u1EBFt n\u1ED1i c\u01A1 s\u1EDF d\u1EEF li\u1EC7u. \u0110\u01A1n nh\xE1p ch\u01B0a \u0111\u01B0\u1EE3c l\u01B0u, vui l\xF2ng th\u1EED l\u1EA1i." });
   return false;
 }
@@ -141487,7 +141704,7 @@ async function saveOrderDraft(req, res) {
   } catch (error) {
     return res.status(400).json({ success: false, error: error.message });
   }
-  const id = text(req.params.id || req.body.id || (0, import_node_crypto10.randomUUID)(), 100);
+  const id = text(req.params.id || req.body.id || (0, import_node_crypto11.randomUUID)(), 100);
   if (!/^[a-zA-Z0-9-]{10,100}$/.test(id)) return res.status(400).json({ success: false, error: "M\xE3 nh\xE1p kh\xF4ng h\u1EE3p l\u1EC7." });
   try {
     if (!req.params.id) {
@@ -143007,7 +143224,7 @@ function validateShopeeLeafCategoryId(categoryIdRaw, cache) {
 init_wooCommerce();
 
 // services/wooCommerceOrderSync.js
-var import_node_crypto11 = __toESM(require("node:crypto"), 1);
+var import_node_crypto12 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var WOO_SYNC_INTERVAL_MS = 6e4;
@@ -143025,7 +143242,7 @@ function wooSyncIntervalMs(env2 = process.env) {
 }
 function wooShopSyncKey(shop) {
   const url2 = String(shop.wooUrl || "").trim().replace(/\/+$/, "").toLowerCase();
-  return `woo-orders:${import_node_crypto11.default.createHash("sha256").update(url2).digest("hex")}`;
+  return `woo-orders:${import_node_crypto12.default.createHash("sha256").update(url2).digest("hex")}`;
 }
 function createWooCommerceOrderSync(deps23) {
   const fetchOrders = deps23.fetchOrders || fetchWooCommerceOrders;
@@ -143050,7 +143267,7 @@ function createWooCommerceOrderSync(deps23) {
       let totalOrdersImported = 0;
       for (const shop of shops) {
         const key = wooShopSyncKey(shop);
-        const token = import_node_crypto11.default.randomUUID();
+        const token = import_node_crypto12.default.randomUUID();
         let claimed = false;
         let imported = 0;
         try {
@@ -143147,9 +143364,9 @@ function scheduleWooCommerceOrderSync(deps23) {
 }
 
 // services/wooCommerceSyncState.js
-var import_mongoose20 = __toESM(require("mongoose"), 1);
-var LEASE_MS = 5 * 6e4;
-function createWooCommerceSyncState(getCollection = () => import_mongoose20.default.connection.db.collection("woocommerce_sync_state")) {
+var import_mongoose21 = __toESM(require("mongoose"), 1);
+var LEASE_MS2 = 5 * 6e4;
+function createWooCommerceSyncState(getCollection = () => import_mongoose21.default.connection.db.collection("woocommerce_sync_state")) {
   const options = { timeoutMS: 15e3 };
   async function ownedUpdate(key, token, patch) {
     const result = await getCollection().updateOne(
@@ -143172,13 +143389,13 @@ function createWooCommerceSyncState(getCollection = () => import_mongoose20.defa
       return collection.findOneAndUpdate(filter2, {
         $set: {
           owner: token,
-          leaseUntil: new Date(now.getTime() + LEASE_MS),
+          leaseUntil: new Date(now.getTime() + LEASE_MS2),
           lastAttemptAt: now,
           ...incremental ? { lastAutoStartedAt: now } : {}
         }
       }, { ...options, returnDocument: "after", includeResultMetadata: false });
     },
-    renew: (key, token) => ownedUpdate(key, token, { leaseUntil: new Date(Date.now() + LEASE_MS) }),
+    renew: (key, token) => ownedUpdate(key, token, { leaseUntil: new Date(Date.now() + LEASE_MS2) }),
     save: (key, token, patch) => ownedUpdate(key, token, patch),
     async release(key, token) {
       await getCollection().updateOne(
@@ -143348,7 +143565,7 @@ async function updateWooCommerceOrderStatus(req, res) {
 init_wooCommerce();
 
 // services/wooCommerceProductSync.js
-var import_node_crypto12 = __toESM(require("node:crypto"), 1);
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var DEFAULT_WOO_SYNC_CONFIG = {
@@ -143393,7 +143610,7 @@ function buildProductWooSyncHash(product, pricingConfig) {
     s: Math.max(0, Math.round(Number(c?.stock) || 0)),
     p: computeWooPrices(c?.sellingPrice, pricingConfig)
   }));
-  return import_node_crypto12.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
+  return import_node_crypto13.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
 function groupFlatShopeeProductsForWoo(products = []) {
   const byItemId = /* @__PURE__ */ new Map();
@@ -144033,19 +144250,19 @@ function createWooCommerceProductSync(deps23) {
 }
 
 // modules/orders/orderWorkLock.js
-var import_node_crypto13 = __toESM(require("node:crypto"), 1);
-var import_mongoose21 = __toESM(require("mongoose"), 1);
+var import_node_crypto14 = __toESM(require("node:crypto"), 1);
+var import_mongoose22 = __toESM(require("mongoose"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var completedOwners = /* @__PURE__ */ new Map();
 async function withOrderWorkLock(shopId, orderSn, work) {
   if (!/^\d+$/.test(String(shopId)) || !/^[a-zA-Z0-9-]+$/.test(String(orderSn))) {
     throw new Error("webhook_order_key_invalid");
   }
-  const db = import_mongoose21.default.connection.db;
-  if (import_mongoose21.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
+  const db = import_mongoose22.default.connection.db;
+  if (import_mongoose22.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
   const locks = db.collection("shopee_order_work_locks");
   const key = `${shopId}:${orderSn}`;
-  const owner = import_node_crypto13.default.randomUUID();
+  const owner = import_node_crypto14.default.randomUUID();
   if (completedOwners.has(key)) {
     await locks.deleteOne({ _id: key, owner: completedOwners.get(key) });
     completedOwners.delete(key);
@@ -144824,10 +145041,10 @@ async function processShopeeWebhookPayload(body) {
 
 // server.ts
 init_appPaths();
-var import_mongoose23 = __toESM(require("mongoose"), 1);
+var import_mongoose24 = __toESM(require("mongoose"), 1);
 
 // services/orderChangeStream.js
-var import_mongoose22 = __toESM(require("mongoose"), 1);
+var import_mongoose23 = __toESM(require("mongoose"), 1);
 var NEW_ORDER_FLUSH_MS = 300;
 var UPDATED_FLUSH_MS = 3e3;
 var STATUS_FLUSH_MS = 300;
@@ -145058,8 +145275,8 @@ function closeCurrentStream() {
 }
 function openStream() {
   if (stopped || unsupported) return;
-  const db = import_mongoose22.default.connection?.db;
-  if (import_mongoose22.default.connection?.readyState !== 1 || !db) {
+  const db = import_mongoose23.default.connection?.db;
+  if (import_mongoose23.default.connection?.readyState !== 1 || !db) {
     scheduleReconnect("mongo ch\u01B0a s\u1EB5n s\xE0ng");
     return;
   }
@@ -148711,8 +148928,8 @@ async function debugForceSyncHandedOverOrders(opts) {
     }));
     if (candidates.length === 0) {
       try {
-        const { default: mongoose24 } = await import("mongoose");
-        const col = mongoose24.connection?.db?.collection("orders");
+        const { default: mongoose25 } = await import("mongoose");
+        const col = mongoose25.connection?.db?.collection("orders");
         if (col) {
           const rawHanded = await col.countDocuments({
             $or: [
@@ -150920,7 +151137,7 @@ async function shopeeGetItemBaseInfo(shopId, accessToken, itemIds) {
   }
   return json2;
 }
-async function shopeeGetModelList(shopId, accessToken, itemId) {
+async function shopeeGetModelList(shopId, accessToken, itemId, options) {
   const apiPath = "/api/v2/product/get_model_list";
   const timestamp2 = Math.floor(Date.now() / 1e3);
   const sign2 = shopeeSign(apiPath, timestamp2, accessToken, shopId);
@@ -150935,7 +151152,11 @@ async function shopeeGetModelList(shopId, accessToken, itemId) {
   });
   const url2 = `${SHOPEE_HOST}${apiPath}?${params.toString()}`;
   const { json: json2, httpStatus } = await shopeeFetchJsonWithRetry(url2, `GET ${apiPath} item_id=${safeItemId}`);
-  console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}:`, JSON.stringify(json2));
+  if (options?.summaryOnly) {
+    console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}`);
+  } else {
+    console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}:`, JSON.stringify(json2));
+  }
   if (json2.error) {
     json2.message = json2.message || formatShopeeApiError(json2, httpStatus);
   }
@@ -161648,7 +161869,7 @@ async function startServer() {
   app.use(import_express33.default.json({ limit: "50mb" }));
   app.use(import_express33.default.urlencoded({ limit: "50mb", extended: true }));
   const orderPushOptions = {
-    getDb: () => isMongoReady() ? import_mongoose23.default.connection.db : void 0,
+    getDb: () => isMongoReady() ? import_mongoose24.default.connection.db : void 0,
     subject: process.env.ORDER_PUSH_SUBJECT || APP_BASE_URL4
   };
   mountOrderPushRoutes(app, {
@@ -161667,6 +161888,25 @@ async function startServer() {
   app.use("/api/internal/ops", operationsRoutes_default);
   startDefaultOperationsHealthMonitor();
   app.use(dbReady_default);
+  app.get("/api/inventory/shopee-stock-alerts", authMiddleware, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await getStockAlertStatus());
+    } catch {
+      res.status(503).json({ error: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c tr\u1EA1ng th\xE1i \u0111\u1ED1i so\xE1t t\u1ED3n kho." });
+    }
+  });
+  app.put("/api/inventory/shopee-stock-alerts", authMiddleware, requireAdmin, async (req, res) => {
+    if (typeof req.body?.enabled !== "boolean") {
+      res.status(400).json({ error: "Tr\u1EA1ng th\xE1i b\u1EADt/t\u1EAFt kh\xF4ng h\u1EE3p l\u1EC7." });
+      return;
+    }
+    try {
+      res.json(await setStockAlertEnabled(req.body.enabled));
+    } catch {
+      res.status(503).json({ error: "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c tr\u1EA1ng th\xE1i \u0111\u1ED1i so\xE1t t\u1ED3n kho." });
+    }
+  });
   app.get("/api/orders/system/heal-corrupted-flags", authMiddleware, systemLimiter, requireAdmin, healCorruptedFlags);
   app.get("/api/orders/system/migrate-tracking-flag", authMiddleware, systemLimiter, requireAdmin, migrateTrackingFlag);
   app.get("/api/orders/system/delete-ghost-orders", authMiddleware, systemLimiter, requireAdmin, deleteGhostOrders);
@@ -166707,6 +166947,18 @@ async function startServer() {
       const ok = await initMongo(APP_ROOT14);
       if (ok && isMongoReady()) {
         await hydrateChannelListingsOnBoot();
+        startStockAlertMonitor(async (cursor) => {
+          const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE);
+          const report = await compareStockAlertPage(page.listings, page.products, {
+            token: async (shopId) => {
+              const auth = await getShopeeAccessTokenForApi(shopId);
+              return String(auth?.shopId ?? "") === shopId ? auth?.token : null;
+            },
+            items: shopeeGetItemBaseInfo,
+            models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true })
+          });
+          return { next: page.next, report };
+        });
         void clearHandedOverFlagsForShippedOrders().then((r2) => {
           if (r2.modified > 0) {
             console.log(

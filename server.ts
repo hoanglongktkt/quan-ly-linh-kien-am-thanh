@@ -91,6 +91,8 @@ import dashboardRoutesImport from "./routes/dashboardRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
 import { authMiddleware } from "./middlewares/auth.js";
 import { loginLimiter, apiLimiter, systemLimiter } from "./middlewares/rateLimiter.js";
+import { compareStockAlertPage, STOCK_ALERT_PAGE_SIZE } from "./modules/shopee-sync/stockAlerts";
+import { getStockAlertStatus, setStockAlertEnabled, startStockAlertMonitor } from "./modules/shopee-sync/stockAlertMonitor";
 import { requirePermission, requireRole, requireAdmin } from "./middlewares/rbac.js";
 import { warnJwtSecretOnStartup } from "./_lib/jwtSecret.js";
 import corsMiddleware from "./middlewares/cors.js";
@@ -483,6 +485,7 @@ import {
   loadProductsFromStore,
   loadProductsPageFromStore,
   loadProductByIdFromStore,
+  loadShopeeStockAlertPage,
   loadProductsByIdsFromStore,
   searchProductsFromStore,
   loadSkuIndexLeanFromStore,
@@ -7592,7 +7595,7 @@ async function shopeeGetItemBaseInfo(shopId: string, accessToken: string, itemId
 
 // v2.product.get_model_list — required for items that have variants (has_model=true);
 // get_item_base_info's own price_info/stock_info_v2 do NOT reflect real numbers for those.
-async function shopeeGetModelList(shopId: string, accessToken: string, itemId: string | number) {
+async function shopeeGetModelList(shopId: string, accessToken: string, itemId: string | number, options?: { summaryOnly?: boolean }) {
   const apiPath = "/api/v2/product/get_model_list";
   const timestamp = Math.floor(Date.now() / 1000);
   const sign = shopeeSign(apiPath, timestamp, accessToken, shopId);
@@ -7609,7 +7612,11 @@ async function shopeeGetModelList(shopId: string, accessToken: string, itemId: s
 
   const url = `${SHOPEE_HOST}${apiPath}?${params.toString()}`;
   const { json, httpStatus } = await shopeeFetchJsonWithRetry(url, `GET ${apiPath} item_id=${safeItemId}`);
-  console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}:`, JSON.stringify(json));
+  if (options?.summaryOnly) {
+    console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}`);
+  } else {
+    console.log(`[Shopee API] GET ${apiPath} (item_id=${safeItemId}) -> HTTP ${httpStatus}:`, JSON.stringify(json));
+  }
   if (json.error) {
     json.message = json.message || formatShopeeApiError(json, httpStatus);
   }
@@ -23108,6 +23115,25 @@ async function startServer() {
   app.use(dbReadyMiddleware);
 
   // System endpoints - Protected with auth + rate limiting + admin role
+  app.get("/api/inventory/shopee-stock-alerts", authMiddleware, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await getStockAlertStatus());
+    } catch {
+      res.status(503).json({ error: "Không đọc được trạng thái đối soát tồn kho." });
+    }
+  });
+  app.put("/api/inventory/shopee-stock-alerts", authMiddleware, requireAdmin, async (req, res) => {
+    if (typeof req.body?.enabled !== "boolean") {
+      res.status(400).json({ error: "Trạng thái bật/tắt không hợp lệ." });
+      return;
+    }
+    try {
+      res.json(await setStockAlertEnabled(req.body.enabled));
+    } catch {
+      res.status(503).json({ error: "Không lưu được trạng thái đối soát tồn kho." });
+    }
+  });
   app.get("/api/orders/system/heal-corrupted-flags", authMiddleware, systemLimiter, requireAdmin, healCorruptedFlags);
   app.get("/api/orders/system/migrate-tracking-flag", authMiddleware, systemLimiter, requireAdmin, migrateTrackingFlag);
   app.get("/api/orders/system/delete-ghost-orders", authMiddleware, systemLimiter, requireAdmin, deleteGhostOrders);
@@ -29101,6 +29127,18 @@ async function startServer() {
       const ok = await initMongo(APP_ROOT);
       if (ok && isMongoReady()) {
         await hydrateChannelListingsOnBoot();
+        startStockAlertMonitor(async (cursor) => {
+          const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE);
+          const report = await compareStockAlertPage(page.listings, page.products, {
+            token: async (shopId) => {
+              const auth = await getShopeeAccessTokenForApi(shopId);
+              return String(auth?.shopId ?? "") === shopId ? auth?.token : null;
+            },
+            items: shopeeGetItemBaseInfo,
+            models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true }),
+          });
+          return { next: page.next, report };
+        });
         // One-shot: dọn is_handed_over trên đơn đã SHIPPED (tránh kẹt tab ĐVVC).
         void clearHandedOverFlagsForShippedOrders()
           .then((r) => {
