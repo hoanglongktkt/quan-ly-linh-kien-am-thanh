@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell } from 'lucide-react';
+import { Bell, Loader2 } from 'lucide-react';
 import { parseJsonResponse } from '../utils/apiClient';
 import type { StockAlertReport } from '../../modules/shopee-sync/stockAlerts';
 
@@ -28,7 +28,12 @@ async function requestStatus(enabled?: boolean, signal?: AbortSignal): Promise<S
   return data;
 }
 
-export default function ShopeeStockAlerts() {
+type ShopeeStockAlertsProps = {
+  onSyncNow?: () => Promise<void>;
+  syncNowBusy?: boolean;
+};
+
+export default function ShopeeStockAlerts({ onSyncNow, syncNowBusy = false }: ShopeeStockAlertsProps) {
   const [status, setStatus] = useState<Status | null>(null);
   const [readError, setReadError] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -78,14 +83,23 @@ export default function ShopeeStockAlerts() {
   ] : [];
   return (
     <div className="relative">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-slate-700">
-        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-        Đồng bộ tồn kho · {readError || !status ? '—' : status.enabled ? 'Bật' : 'Tắt'}
-        {!!status?.enabled && !!report?.mismatches && <span className="rounded-full bg-amber-300 px-1.5 text-slate-900">{report.mismatches} lệch</span>}
-        {!!status?.enabled && relinkCount > 0 && <span className="rounded-full bg-red-100 px-1.5 text-red-800">{relinkCount} lỗi liên kết</span>}
-        {!!status?.enabled && (!!report?.unreadable || !!status.error) && <span className="rounded-full bg-red-100 px-1.5 text-red-800">Lỗi đọc</span>}
-      </button>
+      <div className="flex items-center gap-2">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-slate-700">
+          <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+          Đồng bộ tồn kho · {readError || !status ? '—' : status.enabled ? 'Bật' : 'Tắt'}
+          {!!status?.enabled && !!report?.mismatches && <span className="rounded-full bg-amber-300 px-1.5 text-slate-900">{report.mismatches} lệch</span>}
+          {!!status?.enabled && relinkCount > 0 && <span className="rounded-full bg-red-100 px-1.5 text-red-800">{relinkCount} lỗi liên kết</span>}
+          {!!status?.enabled && (!!report?.unreadable || !!status.error) && <span className="rounded-full bg-red-100 px-1.5 text-red-800">Lỗi đọc</span>}
+        </button>
+        <button type="button" onClick={() => { if (onSyncNow) void onSyncNow(); }}
+          disabled={!onSyncNow || syncNowBusy}
+          title="Đẩy toàn bộ tồn kho từ Kho gốc lên Shopee"
+          className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300">
+          <Loader2 className={`h-3.5 w-3.5 ${syncNowBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {syncNowBusy ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+        </button>
+      </div>
       {open && (
         <section aria-label="Đối soát tồn kho Shopee" className="absolute right-0 z-30 mt-2 w-[min(26rem,calc(100vw-2rem))] space-y-2 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-800 shadow-lg">
           <p>Chỉ đối soát Shopee với Kho gốc và báo lệch. Không tự thay đổi tồn ở hai bên.</p>

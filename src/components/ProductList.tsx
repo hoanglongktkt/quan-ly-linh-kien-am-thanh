@@ -294,6 +294,7 @@ export default function ProductList({
   // Detail Modal state
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [syncingProductId, setSyncingProductId] = useState<string | null>(null);
+  const [isSyncingAllStock, setIsSyncingAllStock] = useState(false);
   const [savingImportPriceId, setSavingImportPriceId] = useState<string | null>(null);
   const [savingAllVariantsParentId, setSavingAllVariantsParentId] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
@@ -539,6 +540,59 @@ export default function ProductList({
       });
     } finally {
       setSyncingProductId(null);
+    }
+  };
+
+  const handleSyncAllStock = async () => {
+    const token = localStorage.getItem('admin_token');
+    if (!token) {
+      showActionToast('Chưa đăng nhập.');
+      return;
+    }
+    if (isSyncingAllStock) return;
+    setIsSyncingAllStock(true);
+    setShopeeSyncError(null);
+    setActionToastOk(false);
+    setActionToast('Đang đẩy toàn bộ tồn kho lên Shopee...');
+    try {
+      const response = await fetch('/api/sync-stock', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await parseJsonResponse(response);
+      if (!response.ok || data?.success === false) {
+        const details = Array.isArray(data?.shopeeErrors) ? data.shopeeErrors.join(' | ') : '';
+        throw new Error(String(data?.message || data?.error || details || `Đồng bộ tồn kho thất bại (HTTP ${response.status})`));
+      }
+      const pushed = Number(data?.shopee?.pushed ?? data?.pushed ?? 0);
+      const warnings = Array.isArray(data?.warnings) ? data.warnings : (Array.isArray(data?.shopee?.warnings) ? data.shopee.warnings : []);
+      const stale = Array.isArray(data?.shopee?.staleSkus) ? data.shopee.staleSkus : [];
+      const summary = `Đã đồng bộ ${pushed} SKU lên Shopee${warnings.length || stale.length ? `, ${warnings.length + stale.length} cảnh báo` : ''}.`;
+      showActionToast(summary, true, 5000);
+      onAddLog({
+        id: `sync-all-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        channel: 'shopee',
+        type: 'stock_sync',
+        status: 'success',
+        message: data?.message || summary,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Đồng bộ tồn kho thất bại.';
+      setActionToast(null);
+      const lines = formatShopeeSyncAlertLines(msg);
+      setShopeeSyncError(lines.length > 0 ? lines : [msg]);
+      onAddLog({
+        id: `sync-all-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        channel: 'shopee',
+        type: 'stock_sync',
+        status: 'failed',
+        message: (lines.length > 0 ? lines : [msg]).join(' | '),
+      });
+    } finally {
+      setIsSyncingAllStock(false);
     }
   };
 
@@ -1268,7 +1322,7 @@ export default function ProductList({
                 <RefreshCw className="w-3.5 h-3.5 text-white" style={{ animationDuration: isInitializing ? '2s' : '0s' }} />
                 <span>Khởi tạo từ sàn</span>
               </button>
-              <ShopeeStockAlerts />
+              <ShopeeStockAlerts onSyncNow={handleSyncAllStock} syncNowBusy={isSyncingAllStock} />
             </div>
           </div>
 
