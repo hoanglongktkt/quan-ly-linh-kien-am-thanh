@@ -36,7 +36,7 @@ test('đối soát tồn phân biệt số 0, thiếu dữ liệu và cùng SKU 
   const listings = [1, 2, 3, 4].map((shopId) => ({ shopId, itemId: 9, linkedProductId: 'local', sku: 'SKU-1' }));
   const products = [{ id: 'local', stock: 7 }];
   const report = await compareStockAlertPage(listings, products, {
-    token: async (shopId) => `test-${shopId}`,
+    token: async (shopId) => ({ token: `test-${shopId}`, apiShopId: shopId, fileKey: shopId }),
     items: async (shopId) => {
       if (shopId === '4') throw new Error('timeout');
       const stock = { '1': 0, '2': 7 }[shopId];
@@ -49,6 +49,36 @@ test('đối soát tồn phân biệt số 0, thiếu dữ liệu và cùng SKU 
   assert.deepEqual(report.alerts.map(({ shopId, shopeeStock }) => [shopId, shopeeStock]), [['1', 0]]);
   assert.deepEqual(report.issues.map(({ shopId, shopeeStock }) => [shopId, shopeeStock]), [['3', null], ['4', null]]);
   assert.equal(products[0].stock, 7);
+});
+
+test('đối soát tiếp tục khi sai shop, thiếu dữ liệu hoặc có liên kết hỏng', async () => {
+  const listings = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].map((itemId) => ({
+    shopId: itemId === 21 ? 2 : 1, shopName: 'Gian hàng đã lưu', itemId,
+    modelId: itemId >= 12 && itemId <= 16 ? 9 : 0,
+    linkBroken: itemId === 20, linkedProductId: itemId === 19 || itemId === 20 ? '' : 'local',
+  }));
+  const calls = [];
+  const report = await compareStockAlertPage(listings, [{ id: 'local', stock: 7 }], {
+    token: async () => ({ token: 'test', apiShopId: 1, fileKey: '1' }),
+    items: async (shopId, token, ids) => {
+      calls.push([shopId, token]);
+      return { response: { item_list: ids.filter((id) => id !== '17').map((id) => ({
+        item_id: id, has_model: Number(id) >= 12 && Number(id) <= 16 ? 1 : 0, stock: id === '10' ? 0 : 7,
+      })) } };
+    },
+    models: async (_shopId, _token, id) => {
+      if (id === '16') return { error: 'product.error_item_not_found' };
+      if (id === '15') return { error: 'error_rate_limit' };
+      const model = { model_id: id === '14' ? 99 : 9, stock: 0 };
+      return { response: id === '12' ? { model_list: [model] } : { model: [model] } };
+    },
+  });
+  assert.deepEqual(calls, [['1', 'test']]);
+  assert.equal(report.scanned, 12);
+  assert.deepEqual(report.alerts.map(({ itemId, shopName, shopeeStock }) => [itemId, shopName, shopeeStock]),
+    ['10', '12', '13'].map((id) => [id, 'Gian hàng đã lưu', 0]));
+  assert.deepEqual(report.issues.map(({ itemId }) => itemId).sort(), ['15', '17', '21']);
+  assert.deepEqual(report.brokenLinks.map(({ itemId }) => itemId).sort(), ['14', '16', '19', '20']);
 });
 
 function matchesCarrierQuery(doc, filter) {

@@ -29129,11 +29129,19 @@ async function startServer() {
         await hydrateChannelListingsOnBoot();
         startStockAlertMonitor(async (cursor) => {
           const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE);
-          const report = await compareStockAlertPage(page.listings, page.products, {
-            token: async (shopId) => {
-              const auth = await getShopeeAccessTokenForApi(shopId);
-              return String(auth?.shopId ?? "") === shopId ? auth?.token : null;
-            },
+          const settings = loadChannelSettings();
+          const names = new Map<string, string>();
+          for (const shop of settings.shops || []) {
+            if (shop.platform !== "shopee") continue;
+            const id = normalizeShopIdKey(shop.shopId || shop.id);
+            const name = String(shop.shopName || "").trim();
+            if (id && !isGenericShopeeShopLabel(name)) names.set(id, name);
+          }
+          const listings = page.listings.map((row) => ({ ...row,
+            shopName: names.get(normalizeShopIdKey(String(row.shopId ?? ""))) || row.shopName,
+          }));
+          const report = await compareStockAlertPage(listings, page.products, {
+            token: getShopeeAccessTokenForApi,
             items: shopeeGetItemBaseInfo,
             models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true }),
           });

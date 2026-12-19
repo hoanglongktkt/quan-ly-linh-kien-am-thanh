@@ -70,6 +70,12 @@ export default function ShopeeStockAlerts() {
   };
 
   const report = status?.report ?? status?.progress;
+  const relinkCount = report?.relinkCount ?? 0;
+  const rows = report ? [
+    ...(report.brokenLinks ?? []).map((row) => ({ row, label: 'Cần liên kết lại' })),
+    ...report.alerts.map((row) => ({ row, label: 'Lệch tồn' })),
+    ...report.issues.map((row) => ({ row, label: 'Lỗi đọc' })),
+  ] : [];
   return (
     <div className="relative">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -77,6 +83,7 @@ export default function ShopeeStockAlerts() {
         <Bell className="h-3.5 w-3.5" aria-hidden="true" />
         Đồng bộ tồn kho · {readError || !status ? '—' : status.enabled ? 'Bật' : 'Tắt'}
         {!!status?.enabled && !!report?.mismatches && <span className="rounded-full bg-amber-300 px-1.5 text-slate-900">{report.mismatches} lệch</span>}
+        {!!status?.enabled && relinkCount > 0 && <span className="rounded-full bg-red-100 px-1.5 text-red-800">{relinkCount} lỗi liên kết</span>}
         {!!status?.enabled && (!!report?.unreadable || !!status.error) && <span className="rounded-full bg-red-100 px-1.5 text-red-800">Lỗi đọc</span>}
       </button>
       {open && (
@@ -93,14 +100,14 @@ export default function ShopeeStockAlerts() {
             {status.checkedAt && <p>Lần quét hoàn tất: {new Date(status.checkedAt).toLocaleString('vi-VN')}</p>}
             {(status.scanning || !status.checkedAt) && !status.error && <p>{status.scanning ? 'Đang đối soát theo lô…' : 'Đang chờ lượt đối soát đầu tiên…'}</p>}
             {report && <>
-              <p>Đã xét {report.scanned} liên kết · Lệch {report.mismatches} · Không đọc được {report.unreadable}</p>
+              <p>Đã xét {report.scanned} liên kết · Lệch {report.mismatches} · Lỗi liên kết {relinkCount} · Lỗi đọc {report.unreadable}</p>
               <ul className="max-h-60 space-y-1 overflow-y-auto">
-                {[...report.alerts, ...report.issues].map((row, index) => <li key={index} className="break-words rounded bg-slate-50 p-2">
-                  <strong>{row.sku || row.itemId || 'Liên kết thiếu mã'}</strong>{row.shopId ? ` · Shop ${row.shopId}` : ''}
-                  <br />{row.reason || `Kho gốc: ${row.localStock} · Shopee: ${row.shopeeStock}`}
+                {rows.map(({ row, label }, index) => <li key={index} className="break-words rounded bg-slate-50 p-2">
+                  <strong>{row.sku || row.itemId || 'Liên kết thiếu mã'}</strong> · {row.shopName || (row.shopId ? `Shop ${row.shopId}` : 'Chưa rõ gian hàng')}
+                  <br /><strong>{label}:</strong> {row.reason || `Kho gốc: ${row.localStock} · Shopee: ${row.shopeeStock}`}
                 </li>)}
               </ul>
-              {report.alerts.length + report.issues.length < report.mismatches + report.unreadable && <p>Danh sách chỉ hiển thị mẫu; số tổng vẫn tính toàn bộ lượt quét.</p>}
+              {rows.length < report.mismatches + report.unreadable + relinkCount && <p>Danh sách chỉ hiển thị mẫu; số tổng vẫn tính toàn bộ lượt quét.</p>}
             </>}
           </div>}
         </section>

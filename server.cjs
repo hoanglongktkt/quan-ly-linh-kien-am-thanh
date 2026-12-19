@@ -87983,7 +87983,7 @@ async function loadMappingListingsForApiFromStore(opts) {
 }
 async function loadShopeeStockAlertPage(after, limit) {
   requireMongo();
-  const isLinked = (row) => row.platform === "shopee" && row.linkBroken !== true && String(row.linkedProductId ?? "").trim() !== "";
+  const isLinked = (row) => row.platform === "shopee" && (row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
   let entries;
   if (isProductsDiskMode()) {
     entries = readChannelListingsFromDisk().filter(isLinked).map((row) => ({ id: String(row.id ?? ""), row })).filter(({ id }) => id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, limit + 1);
@@ -87991,9 +87991,17 @@ async function loadShopeeStockAlertPage(after, limit) {
     const docs = await ChannelListingModel.find({
       _id: { $gt: after },
       platform: "shopee",
-      linkedProductId: { $type: "string", $ne: "" },
-      "data.linkBroken": { $ne: true }
-    }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.itemId": 1, "data.modelId": 1 }).sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6e3).lean();
+      $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }]
+    }).select({
+      _id: 1,
+      linkedProductId: 1,
+      sku: 1,
+      "data.shopId": 1,
+      "data.shopName": 1,
+      "data.itemId": 1,
+      "data.modelId": 1,
+      "data.linkBroken": 1
+    }).sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6e3).lean();
     entries = docs.map((doc) => ({ id: doc._id, row: { ...doc.data, linkedProductId: doc.linkedProductId, sku: doc.sku } }));
   }
   const page = entries.slice(0, limit);
@@ -129701,9 +129709,13 @@ var emptyStockAlertReport = () => ({
   scanned: 0,
   mismatches: 0,
   unreadable: 0,
+  relinkCount: 0,
   alerts: [],
-  issues: []
+  issues: [],
+  brokenLinks: []
 });
+var RELINK_REASON = "Li\xEAn k\u1EBFt kh\xF4ng c\xF2n kh\u1EDBp. H\xE3y ki\u1EC3m tra v\xE0 li\xEAn k\u1EBFt l\u1EA1i s\u1EA3n ph\u1EA9m ho\u1EB7c ph\xE2n lo\u1EA1i.";
+var READ_REASON = "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c t\u1ED3n Shopee. Ki\u1EC3m tra k\u1EBFt n\u1ED1i shop ho\u1EB7c ch\u1EDD l\u1EA7n qu\xE9t ti\u1EBFp theo.";
 function stockNumber(value) {
   if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value.trim()))) return null;
   const n = Number(value);
@@ -129742,9 +129754,21 @@ async function compareStockAlertPage(listings, products, api) {
     const hasInvalidModel = !["", "0"].includes(String(listing.modelId ?? "").trim()) && !modelId;
     const local = localById.get(String(listing.linkedProductId ?? "").trim());
     const localStock = local && childrenOf(local).length === 0 ? stockNumber(local.stock) : null;
-    const alert = { shopId, itemId, modelId, localStock, shopeeStock: null, sku: String(listing.sku ?? "").slice(0, 100) };
-    if (!shopId || !itemId || hasInvalidModel || localStock === null) {
-      result.issues.push({ ...alert, reason: "Thi\u1EBFu th\xF4ng tin li\xEAn k\u1EBFt ho\u1EB7c t\u1ED3n Kho g\u1ED1c h\u1EE3p l\u1EC7." });
+    const alert = {
+      shopId,
+      itemId,
+      modelId,
+      localStock,
+      shopeeStock: null,
+      shopName: String(listing.shopName ?? "").trim().slice(0, 120),
+      sku: String(listing.sku ?? "").slice(0, 100)
+    };
+    if (listing.linkBroken === true || !shopId || !itemId || hasInvalidModel || !local || childrenOf(local).length > 0) {
+      result.brokenLinks.push({ ...alert, reason: RELINK_REASON });
+      continue;
+    }
+    if (localStock === null) {
+      result.issues.push({ ...alert, reason: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c t\u1ED3n h\u1EE3p l\u1EC7 trong Kho g\u1ED1c." });
       continue;
     }
     if (!byShop.has(shopId)) byShop.set(shopId, /* @__PURE__ */ new Map());
@@ -129756,7 +129780,8 @@ async function compareStockAlertPage(listings, products, api) {
     let token;
     let items = [];
     try {
-      token = await api.token(shopId);
+      const auth = await api.token(shopId);
+      token = numericId(auth?.apiShopId) === shopId ? auth?.token : null;
       if (token) {
         const response = await api.items(shopId, token, [...byItem.keys()]);
         if (!response?.error && Array.isArray(response?.response?.item_list)) items = response.response.item_list;
@@ -129766,24 +129791,39 @@ async function compareStockAlertPage(listings, products, api) {
     for (const [itemId, rows] of byItem) {
       const item = items.find((entry) => numericId(entry?.item_id) === itemId);
       let models = [];
-      if (token && item && rows.some((row) => row.modelId)) {
+      let itemMissing = false;
+      const hasModel = item?.has_model;
+      const simpleItem = hasModel === false || hasModel === 0 || hasModel === "0";
+      const variantItem = hasModel === true || hasModel === 1 || hasModel === "1";
+      if (token && item && !simpleItem && rows.some((row) => row.modelId)) {
         try {
           const response = await api.models(shopId, token, itemId);
-          const list = response?.response?.model ?? response?.response?.model_list;
-          if (!response?.error && Array.isArray(list)) models = list;
+          itemMissing = response?.error === "product.error_item_not_found";
+          if (!response?.error) {
+            const list = response?.response?.model_list;
+            const alternate = response?.response?.model;
+            if (Array.isArray(list)) models = list;
+            if (Array.isArray(alternate) && !models.length) models = alternate;
+          }
         } catch {
         }
       }
       for (const row of rows) {
-        const remote = row.modelId ? models.find((model) => numericId(model?.model_id) === row.modelId) : item?.has_model === false ? item : void 0;
+        const remote = row.modelId ? models.find((model) => numericId(model?.model_id) === row.modelId) : simpleItem ? item : void 0;
+        const modelMissing = row.modelId && !remote && models.length > 0 && models.every((model) => numericId(model?.model_id));
+        if (itemMissing || (row.modelId ? simpleItem || modelMissing : variantItem)) {
+          result.brokenLinks.push({ ...row, reason: RELINK_REASON });
+          continue;
+        }
         const shopeeStock = remote ? readShopeeAvailableStock(remote) : null;
-        if (shopeeStock === null) result.issues.push({ ...row, reason: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c t\u1ED3n Shopee cho \u0111\xFAng shop, s\u1EA3n ph\u1EA9m ho\u1EB7c ph\xE2n lo\u1EA1i." });
+        if (shopeeStock === null) result.issues.push({ ...row, reason: READ_REASON });
         else if (shopeeStock !== row.localStock) result.alerts.push({ ...row, shopeeStock });
       }
     }
   }
   result.mismatches = result.alerts.length;
   result.unreadable = result.issues.length;
+  result.relinkCount = result.brokenLinks.length;
   return result;
 }
 function mergeStockAlertReports(previous, page) {
@@ -129792,7 +129832,9 @@ function mergeStockAlertReports(previous, page) {
     mismatches: previous.mismatches + page.mismatches,
     unreadable: previous.unreadable + page.unreadable,
     alerts: [...previous.alerts, ...page.alerts].slice(0, STOCK_ALERT_SAMPLE_SIZE),
-    issues: [...previous.issues, ...page.issues].slice(0, STOCK_ALERT_SAMPLE_SIZE)
+    issues: [...previous.issues, ...page.issues].slice(0, STOCK_ALERT_SAMPLE_SIZE),
+    relinkCount: (previous.relinkCount ?? 0) + (page.relinkCount ?? 0),
+    brokenLinks: [...previous.brokenLinks ?? [], ...page.brokenLinks ?? []].slice(0, STOCK_ALERT_SAMPLE_SIZE)
   };
 }
 
@@ -166949,11 +166991,20 @@ async function startServer() {
         await hydrateChannelListingsOnBoot();
         startStockAlertMonitor(async (cursor) => {
           const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE);
-          const report = await compareStockAlertPage(page.listings, page.products, {
-            token: async (shopId) => {
-              const auth = await getShopeeAccessTokenForApi(shopId);
-              return String(auth?.shopId ?? "") === shopId ? auth?.token : null;
-            },
+          const settings = loadChannelSettings();
+          const names = /* @__PURE__ */ new Map();
+          for (const shop of settings.shops || []) {
+            if (shop.platform !== "shopee") continue;
+            const id = normalizeShopIdKey(shop.shopId || shop.id);
+            const name = String(shop.shopName || "").trim();
+            if (id && !isGenericShopeeShopLabel(name)) names.set(id, name);
+          }
+          const listings = page.listings.map((row) => ({
+            ...row,
+            shopName: names.get(normalizeShopIdKey(String(row.shopId ?? ""))) || row.shopName
+          }));
+          const report = await compareStockAlertPage(listings, page.products, {
+            token: getShopeeAccessTokenForApi,
             items: shopeeGetItemBaseInfo,
             models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true })
           });

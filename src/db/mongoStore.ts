@@ -2071,8 +2071,8 @@ export async function loadMappingListingsForApiFromStore(opts?: {
 
 export async function loadShopeeStockAlertPage(after: string, limit: number) {
   requireMongo();
-  const isLinked = (row: Record<string, unknown>) => row.platform === "shopee" && row.linkBroken !== true
-    && String(row.linkedProductId ?? "").trim() !== "";
+  const isLinked = (row: Record<string, unknown>) => row.platform === "shopee"
+    && (row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
   let entries: Array<{ id: string; row: Record<string, unknown> }>;
   if (isProductsDiskMode()) {
     entries = readChannelListingsFromDisk()
@@ -2083,9 +2083,10 @@ export async function loadShopeeStockAlertPage(after: string, limit: number) {
       .slice(0, limit + 1);
   } else {
     const docs = await ChannelListingModel.find({
-      _id: { $gt: after }, platform: "shopee", linkedProductId: { $type: "string", $ne: "" },
-      "data.linkBroken": { $ne: true },
-    }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.itemId": 1, "data.modelId": 1 })
+      _id: { $gt: after }, platform: "shopee",
+      $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }],
+    }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.shopName": 1,
+      "data.itemId": 1, "data.modelId": 1, "data.linkBroken": 1 })
       .sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6000).lean();
     entries = docs.map((doc) => ({ id: doc._id, row: { ...doc.data, linkedProductId: doc.linkedProductId, sku: doc.sku } }));
   }
