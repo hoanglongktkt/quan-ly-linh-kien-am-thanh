@@ -2069,22 +2069,25 @@ export async function loadMappingListingsForApiFromStore(opts?: {
   };
 }
 
-export async function loadShopeeStockAlertPage(after: string, limit: number) {
+export async function loadShopeeStockAlertPage(after: string, limit: number, pushOnly = false, exactId?: string) {
   requireMongo();
   const isLinked = (row: Record<string, unknown>) => row.platform === "shopee"
-    && (row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
+    && (pushOnly ? row.status === "success" && row.linkBroken !== true && String(row.linkedProductId ?? "").trim() !== ""
+      : row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
   let entries: Array<{ id: string; row: Record<string, unknown> }>;
   if (isProductsDiskMode()) {
     entries = readChannelListingsFromDisk()
       .filter(isLinked)
       .map((row) => ({ id: String(row.id ?? ""), row }))
-      .filter(({ id }) => id > after)
+      .filter(({ id }) => exactId ? id === exactId : id > after)
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       .slice(0, limit + 1);
   } else {
     const docs = await ChannelListingModel.find({
-      _id: { $gt: after }, platform: "shopee",
-      $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }],
+      _id: exactId ?? { $gt: after }, platform: "shopee",
+      ...(pushOnly
+        ? { status: "success", linkedProductId: { $type: "string", $ne: "" }, "data.linkBroken": { $ne: true } }
+        : { $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }] }),
     }).select({ _id: 1, linkedProductId: 1, sku: 1, "data.shopId": 1, "data.shopName": 1,
       "data.itemId": 1, "data.modelId": 1, "data.linkBroken": 1 })
       .sort({ _id: 1 }).limit(limit + 1).maxTimeMS(6000).lean();
@@ -2102,7 +2105,7 @@ export async function loadShopeeStockAlertPage(after: string, limit: number) {
       .maxTimeMS(6000).lean();
     products = docsToProducts(docs);
   }
-  return { listings: page.map(({ row }) => row), products, next: entries.length > limit ? page.at(-1)!.id : "" };
+  return { listings: page.map(({ row }) => row), entries: page, products, next: entries.length > limit ? page.at(-1)!.id : "" };
 }
 
 export async function countProducts(): Promise<number> {

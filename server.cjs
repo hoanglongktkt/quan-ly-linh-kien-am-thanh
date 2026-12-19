@@ -40208,8 +40208,8 @@ var require_PDFAcroChoice = __commonJS({
         PDFAcroChoice2.prototype.setOptions = function(options) {
           var newOpt = new Array(options.length);
           for (var idx = 0, len = options.length; idx < len; idx++) {
-            var _a2 = options[idx], value = _a2.value, display = _a2.display;
-            newOpt[idx] = this.dict.context.obj([value, display || value]);
+            var _a2 = options[idx], value = _a2.value, display2 = _a2.display;
+            newOpt[idx] = this.dict.context.obj([value, display2 || value]);
           }
           this.dict.set(PDFName_1.default.of("Opt"), this.dict.context.obj(newOpt));
         };
@@ -45008,8 +45008,8 @@ var require_PDFDropdown = __commonJS({
           var rawOptions = this.acroField.getOptions();
           var options = new Array(rawOptions.length);
           for (var idx = 0, len = options.length; idx < len; idx++) {
-            var _a2 = rawOptions[idx], display = _a2.display, value = _a2.value;
-            options[idx] = (display !== null && display !== void 0 ? display : value).decodeText();
+            var _a2 = rawOptions[idx], display2 = _a2.display, value = _a2.value;
+            options[idx] = (display2 !== null && display2 !== void 0 ? display2 : value).decodeText();
           }
           return options;
         };
@@ -45224,8 +45224,8 @@ var require_PDFOptionList = __commonJS({
           var rawOptions = this.acroField.getOptions();
           var options = new Array(rawOptions.length);
           for (var idx = 0, len = options.length; idx < len; idx++) {
-            var _a2 = rawOptions[idx], display = _a2.display, value = _a2.value;
-            options[idx] = (display !== null && display !== void 0 ? display : value).decodeText();
+            var _a2 = rawOptions[idx], display2 = _a2.display, value = _a2.value;
+            options[idx] = (display2 !== null && display2 !== void 0 ? display2 : value).decodeText();
           }
           return options;
         };
@@ -51321,14 +51321,14 @@ var require_lodash = __commonJS({
       var Ctor = value && value.constructor, proto = typeof Ctor == "function" && Ctor.prototype || objectProto;
       return value === proto;
     }
-    function includes(collection, value, fromIndex, guard) {
-      collection = isArrayLike(collection) ? collection : values(collection);
+    function includes(collection2, value, fromIndex, guard) {
+      collection2 = isArrayLike(collection2) ? collection2 : values(collection2);
       fromIndex = fromIndex && !guard ? toInteger(fromIndex) : 0;
-      var length = collection.length;
+      var length = collection2.length;
       if (fromIndex < 0) {
         fromIndex = nativeMax(length + fromIndex, 0);
       }
-      return isString2(collection) ? fromIndex <= length && collection.indexOf(value, fromIndex) > -1 : !!length && baseIndexOf(collection, value, fromIndex) > -1;
+      return isString2(collection2) ? fromIndex <= length && collection2.indexOf(value, fromIndex) > -1 : !!length && baseIndexOf(collection2, value, fromIndex) > -1;
     }
     function isArguments(value) {
       return isArrayLikeObject(value) && hasOwnProperty2.call(value, "callee") && (!propertyIsEnumerable2.call(value, "callee") || objectToString.call(value) == argsTag);
@@ -60508,7 +60508,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID4 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID5 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -60781,7 +60781,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary = await randomUUID4();
+          const boundary = await randomUUID5();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary));
         } else if (shouldDirectlyPassData) {
@@ -79327,7 +79327,7 @@ async function collectOperationsMetrics(db, { shopId, windowMinutes, includeApiE
   const since = new Date(now.getTime() - windowMinutes * 6e4);
   const errorSince = new Date(Math.floor(since.getTime() / 6e4) * 6e4);
   const shopFilter = shopId ? { shopId } : {};
-  const aggregate = (collection, pipeline2) => db.collection(collection).aggregate(pipeline2, { maxTimeMS: 5e3, allowDiskUse: false }).toArray();
+  const aggregate = (collection2, pipeline2) => db.collection(collection2).aggregate(pipeline2, { maxTimeMS: 5e3, allowDiskUse: false }).toArray();
   const [queue, jobs, errors, watermarks] = await Promise.all([
     aggregate("webhook_jobs", [
       { $match: { ...shopFilter, state: { $in: ACTIVE_STATES } } },
@@ -79553,18 +79553,18 @@ function createOperationsHealthCollector({
   return async (db) => {
     const now = clock();
     const thresholds = getThresholds();
-    const collection = db.collection("ops_health_state");
-    let previous = await collection.findOne({ _id: STATE_ID }, DB_OPTIONS);
+    const collection2 = db.collection("ops_health_state");
+    let previous = await collection2.findOne({ _id: STATE_ID }, DB_OPTIONS);
     if (!previous) {
       try {
-        await collection.updateOne({ _id: STATE_ID }, { $setOnInsert: { nextCheckAt: /* @__PURE__ */ new Date(0) } }, { ...DB_OPTIONS, upsert: true });
+        await collection2.updateOne({ _id: STATE_ID }, { $setOnInsert: { nextCheckAt: /* @__PURE__ */ new Date(0) } }, { ...DB_OPTIONS, upsert: true });
       } catch (error) {
         if (error?.code !== 11e3) throw error;
       }
-      previous = await collection.findOne({ _id: STATE_ID }, DB_OPTIONS);
+      previous = await collection2.findOne({ _id: STATE_ID }, DB_OPTIONS);
     }
     const owner = import_node_crypto2.default.randomUUID();
-    const claim = await collection.findOneAndUpdate(
+    const claim = await collection2.findOneAndUpdate(
       { _id: STATE_ID, nextCheckAt: { $lte: now } },
       { $set: { owner, nextCheckAt: new Date(now.getTime() + thresholds.sampleIntervalMs) } },
       { ...DB_OPTIONS, returnDocument: "after", includeResultMetadata: false }
@@ -79581,7 +79581,7 @@ function createOperationsHealthCollector({
       const windowMinutes = Math.max(60, thresholds.webhookExpectedMs / 6e4);
       const metrics = await collect(db, { windowMinutes, includeApiErrors: false }, now);
       const result = evaluateOperationsHealth(metrics, getTokens(), previous?.state, now, thresholds);
-      await collection.updateOne({ _id: STATE_ID, owner }, { $set: { state: result.state, report: result.report } }, DB_OPTIONS);
+      await collection2.updateOne({ _id: STATE_ID, owner }, { $set: { state: result.state, report: result.report } }, DB_OPTIONS);
       const fingerprint = (report) => JSON.stringify((report?.alerts || []).map(({ code, shopId }) => [code, shopId]));
       if (fingerprint(result.report) !== fingerprint(previous?.report)) {
         console.warn("[OMS Health]", result.report.status, fingerprint(result.report));
@@ -79594,7 +79594,7 @@ function createOperationsHealthCollector({
         alerts: [{ code: "health_collection_failed", severity: "warning", message: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c s\u1ED1 li\u1EC7u gi\xE1m s\xE1t; ki\u1EC3m tra MongoDB v\xE0 log v\u1EADn h\xE0nh." }],
         shops: []
       };
-      await collection.updateOne({ _id: STATE_ID, owner }, { $set: { report } }, DB_OPTIONS).catch(() => {
+      await collection2.updateOne({ _id: STATE_ID, owner }, { $set: { report } }, DB_OPTIONS).catch(() => {
       });
       throw new Error("health_unavailable");
     }
@@ -79678,8 +79678,8 @@ var WEBHOOK_OPERATIONAL_INDEXES = [
   // Chỉ job kết thúc có finished_at; pending/running/failed không bị TTL xóa.
   [{ finished_at: 1 }, { name: "webhook_jobs_ttl", expireAfterSeconds: 30 * 86400 }]
 ];
-async function ensureMongoIndex(db, collection, key, options) {
-  const coll = db.collection(collection);
+async function ensureMongoIndex(db, collection2, key, options) {
+  const coll = db.collection(collection2);
   let existing = [];
   try {
     existing = await coll.indexes();
@@ -79689,11 +79689,11 @@ async function ensureMongoIndex(db, collection, key, options) {
   const hit = existing.find((index) => JSON.stringify(index.key) === JSON.stringify(key));
   if (hit) {
     if (options.expireAfterSeconds !== void 0 && hit.expireAfterSeconds !== options.expireAfterSeconds) {
-      await db.command({ collMod: collection, index: { name: hit.name, expireAfterSeconds: options.expireAfterSeconds } });
+      await db.command({ collMod: collection2, index: { name: hit.name, expireAfterSeconds: options.expireAfterSeconds } });
     }
     return hit.name;
   }
-  if (Object.keys(key).length > 1) throw new Error(`compound_index_requires_review:${collection}:${options.name}`);
+  if (Object.keys(key).length > 1) throw new Error(`compound_index_requires_review:${collection2}:${options.name}`);
   return coll.createIndex(key, options);
 }
 
@@ -86100,15 +86100,15 @@ function mountOrderPushRoutes(app, { auth, getDb, loadOrder, subject, send = sen
     const subscription = validatePushSubscription(req.body?.subscription);
     if (!subscription) return res.status(400).json({ error: "order_push_invalid_subscription" });
     const id = deviceKey(subscription.endpoint);
-    const collection = devices(db);
-    const existing = await collection.findOne({ _id: id });
+    const collection2 = devices(db);
+    const existing = await collection2.findOne({ _id: id });
     if (existing?.username === username && existing.subscription.keys.p256dh === subscription.keys.p256dh && existing.subscription.keys.auth === subscription.keys.auth) return res.json({ subscribed: true });
     const registration = { _id: id, username, subscription, registrationId: (0, import_node_crypto7.randomUUID)(), enabledAt: /* @__PURE__ */ new Date() };
     try {
-      await collection.replaceOne({ _id: id }, registration, { upsert: true });
+      await collection2.replaceOne({ _id: id }, registration, { upsert: true });
     } catch (err) {
       if (err?.code !== 11e3) throw err;
-      await collection.replaceOne({ _id: id }, registration);
+      await collection2.replaceOne({ _id: id }, registration);
     }
     return res.json({ subscribed: true });
   }));
@@ -86122,15 +86122,15 @@ function mountOrderPushRoutes(app, { auth, getDb, loadOrder, subject, send = sen
     if (!enabled()) return res.status(503).json({ error: "order_push_disabled" });
     const id = deviceKey(req.body?.endpoint);
     if (!id) return res.status(400).json({ error: "order_push_invalid_endpoint" });
-    const collection = devices(db);
+    const collection2 = devices(db);
     const now = /* @__PURE__ */ new Date();
-    const device = await collection.findOneAndUpdate(
+    const device = await collection2.findOneAndUpdate(
       { _id: id, username, $or: [{ lastTestAt: { $exists: false } }, { lastTestAt: { $lte: new Date(+now - 1e4) } }] },
       { $set: { lastTestAt: now } },
       { returnDocument: "after" }
     );
     if (!device) {
-      const subscribed = await collection.findOne({ _id: id, username }, { projection: { _id: 1 } });
+      const subscribed = await collection2.findOne({ _id: id, username }, { projection: { _id: 1 } });
       return res.status(subscribed ? 429 : 404).json({ error: subscribed ? "order_push_test_rate" : "order_push_device_missing" });
     }
     const status = await send(device.subscription, {
@@ -86140,7 +86140,7 @@ function mountOrderPushRoutes(app, { auth, getDb, loadOrder, subject, send = sen
       tag: "order-push-test"
     }, { vapid: await getVapid(db), subject, ttl: 60, topic: "order-push-test" });
     if (status === 404 || status === 410) {
-      await collection.deleteOne({ _id: id, registrationId: device.registrationId });
+      await collection2.deleteOne({ _id: id, registrationId: device.registrationId });
       return res.status(410).json({ error: "order_push_device_expired" });
     }
     if (status < 200 || status >= 300) {
@@ -86188,14 +86188,14 @@ async function dispatchNextOrderPush(db, { subject, send = sendWebPush, now = Da
     await retry2(2e4);
     return true;
   }
-  const collection = devices(db);
+  const collection2 = devices(db);
   const delayed = Object.fromEntries(Object.entries(job.orderPush.retryAt || {}).filter(([, until]) => +until > started2));
   const target = {
     username: adminName(),
     enabledAt: { $lte: new Date(Math.min(queuedAt, Math.floor(createdAt / 1e3) * 1e3 + 999)) },
     registrationId: { $nin: [...job.orderPush.finishedDevices || [], ...Object.keys(delayed)] }
   };
-  const recipients = await collection.find(target).limit(DEVICES_PER_CLAIM + 1).toArray();
+  const recipients = await collection2.find(target).limit(DEVICES_PER_CLAIM + 1).toArray();
   if (!recipients.length) {
     const next = Math.min(...Object.values(delayed).map(Number));
     if (Number.isFinite(next)) await retry2(Math.max(0, next - now()));
@@ -86210,7 +86210,7 @@ async function dispatchNextOrderPush(db, { subject, send = sendWebPush, now = Da
   for (const device of recipients.slice(0, DEVICES_PER_CLAIM)) {
     const ttl = Math.min(300, Math.floor((expiresAt - now()) / 1e3));
     if (ttl <= 0) break;
-    const active = await collection.findOne({ _id: device._id, registrationId: device.registrationId });
+    const active = await collection2.findOne({ _id: device._id, registrationId: device.registrationId });
     if (!active) continue;
     const status = await send(device.subscription, payload, { vapid, subject, ttl, topic }).catch(() => 0);
     if (status === 0 || status === 429 || status >= 500) {
@@ -86221,7 +86221,7 @@ async function dispatchNextOrderPush(db, { subject, send = sendWebPush, now = Da
       continue;
     }
     if (status === 404 || status === 410) {
-      await collection.deleteOne({ _id: device._id, registrationId: device.registrationId });
+      await collection2.deleteOne({ _id: device._id, registrationId: device.registrationId });
     } else if (status < 200 || status >= 300) {
       console.warn("[Order Push] Notification rejected", status);
     }
@@ -87981,17 +87981,17 @@ async function loadMappingListingsForApiFromStore(opts) {
     hasMore: paged ? skip + listings.length < effectiveTotal : listings.length >= MAPPING_LISTINGS_HARD_CAP
   };
 }
-async function loadShopeeStockAlertPage(after, limit) {
+async function loadShopeeStockAlertPage(after, limit, pushOnly = false, exactId) {
   requireMongo();
-  const isLinked = (row) => row.platform === "shopee" && (row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
+  const isLinked = (row) => row.platform === "shopee" && (pushOnly ? row.status === "success" && row.linkBroken !== true && String(row.linkedProductId ?? "").trim() !== "" : row.linkBroken === true || String(row.linkedProductId ?? "").trim() !== "");
   let entries;
   if (isProductsDiskMode()) {
-    entries = readChannelListingsFromDisk().filter(isLinked).map((row) => ({ id: String(row.id ?? ""), row })).filter(({ id }) => id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, limit + 1);
+    entries = readChannelListingsFromDisk().filter(isLinked).map((row) => ({ id: String(row.id ?? ""), row })).filter(({ id }) => exactId ? id === exactId : id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, limit + 1);
   } else {
     const docs = await ChannelListingModel.find({
-      _id: { $gt: after },
+      _id: exactId ?? { $gt: after },
       platform: "shopee",
-      $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }]
+      ...pushOnly ? { status: "success", linkedProductId: { $type: "string", $ne: "" }, "data.linkBroken": { $ne: true } } : { $or: [{ linkedProductId: { $type: "string", $ne: "" } }, { "data.linkBroken": true }] }
     }).select({
       _id: 1,
       linkedProductId: 1,
@@ -88017,7 +88017,7 @@ async function loadShopeeStockAlertPage(after, limit) {
     ] }).select({ ...MAPPING_PRODUCT_SELECT, "data.stock": 1, "data.children.stock": 1, "data.children_models.stock": 1 }).maxTimeMS(6e3).lean();
     products = docsToProducts(docs);
   }
-  return { listings: page.map(({ row }) => row), products, next: entries.length > limit ? page.at(-1).id : "" };
+  return { listings: page.map(({ row }) => row), entries: page, products, next: entries.length > limit ? page.at(-1).id : "" };
 }
 async function countProducts() {
   if (isProductsDiskMode()) return countProductsOnDisk();
@@ -129923,9 +129923,103 @@ function startStockAlertMonitor(readPage) {
   setInterval(() => void tick(), TICK_MS).unref();
 }
 
-// models/User.js
+// modules/shopee-sync/stockPushJob.ts
 var import_mongoose16 = __toESM(require("mongoose"), 1);
-var userSchema = new import_mongoose16.default.Schema({
+var import_node_crypto11 = require("node:crypto");
+var KEY2 = "shopee_manual_stock_push";
+var LEASE_MS2 = 12e4;
+var OPTIONS = { timeoutMS: 5e3 };
+var emptyCounts = () => ({ sent: 0, skipped: 0, failed: 0, uncertain: 0 });
+function collection() {
+  const db = import_mongoose16.default.connection.db;
+  if (!db || import_mongoose16.default.connection.readyState !== 1) throw new Error("MongoDB ch\u01B0a s\u1EB5n s\xE0ng.");
+  return db.collection("meta");
+}
+function display(job) {
+  if (!job?.jobId) return null;
+  const { jobId, status, sent, skipped, failed, uncertain, notes, restartAfter } = job;
+  return { jobId, status, sent, skipped, failed, uncertain, notes, restartAfter };
+}
+async function readStockPushJob() {
+  return display(await collection().findOne({ _id: KEY2 }, OPTIONS));
+}
+async function enqueueStockPushJob(confirmedJobId) {
+  const coll = collection();
+  try {
+    await coll.updateOne({ _id: KEY2 }, { $setOnInsert: { status: "idle", ...emptyCounts(), notes: [] } }, { ...OPTIONS, upsert: true });
+  } catch (error) {
+    if (error?.code !== 11e3) throw error;
+  }
+  const next = await coll.findOneAndUpdate({ _id: KEY2, $or: [
+    { status: { $in: ["idle", "finished"] } },
+    ...confirmedJobId ? [{ status: "interrupted", jobId: confirmedJobId, restartAfter: { $lte: /* @__PURE__ */ new Date() } }] : []
+  ] }, {
+    $set: { jobId: (0, import_node_crypto11.randomUUID)(), status: "queued", ...emptyCounts(), notes: [] },
+    $unset: { owner: "", leaseUntil: "", restartAfter: "", inFlight: "" }
+  }, { ...OPTIONS, returnDocument: "after" });
+  return next ? display(next) : readStockPushJob();
+}
+function startStockPushWorker(run) {
+  let ticking = false;
+  const tick = async () => {
+    if (ticking || import_mongoose16.default.connection.readyState !== 1) return;
+    ticking = true;
+    try {
+      const coll = collection();
+      const now = /* @__PURE__ */ new Date();
+      const restartAfter = new Date(now.getTime() + LEASE_MS2);
+      await coll.updateOne({ _id: KEY2, status: "running", leaseUntil: { $lte: now }, inFlight: true }, {
+        $set: { status: "interrupted", restartAfter },
+        $inc: { uncertain: 1 }
+      }, OPTIONS);
+      await coll.updateOne({ _id: KEY2, status: "running", leaseUntil: { $lte: now }, inFlight: { $ne: true } }, {
+        $set: { status: "interrupted", restartAfter }
+      }, OPTIONS);
+      const owner = (0, import_node_crypto11.randomUUID)();
+      const job = await coll.findOneAndUpdate({ _id: KEY2, status: "queued" }, {
+        $set: { status: "running", owner, leaseUntil: new Date(Date.now() + LEASE_MS2) }
+      }, { ...OPTIONS, returnDocument: "after" });
+      if (!job) return;
+      const guard = () => ({ _id: KEY2, jobId: job.jobId, owner, status: "running", leaseUntil: { $gt: /* @__PURE__ */ new Date() } });
+      const setLease = async (sending) => {
+        const result = await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, {
+          $set: { leaseUntil: new Date(Date.now() + LEASE_MS2), inFlight: sending }
+        }, OPTIONS);
+        if (!result.matchedCount) throw new Error("M\u1EA5t quy\u1EC1n ch\u1EA1y t\xE1c v\u1EE5.");
+      };
+      try {
+        await run({ renew: () => setLease(false), beforeSend: () => setLease(true), record: async ({ outcome, note }) => {
+          const result = await coll.updateOne(guard(), {
+            $inc: { [outcome]: 1 },
+            $set: { inFlight: false, ...outcome === "uncertain" ? { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) } : {} },
+            ...note ? { $push: { notes: { $each: [note], $slice: -20 } } } : {}
+          }, OPTIONS);
+          if (!result.matchedCount || outcome === "uncertain") throw new Error("\u0110\xE3 d\u1EEBng l\u01B0\u1EE3t \u0111\u1ED3ng b\u1ED9.");
+        } });
+        await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, { $set: { status: "finished" } }, OPTIONS);
+      } catch {
+        const pending = await coll.updateOne({ ...guard(), inFlight: true }, {
+          $set: { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) },
+          $inc: { uncertain: 1 }
+        }, OPTIONS);
+        if (!pending.matchedCount) await coll.updateOne({ ...guard(), inFlight: { $ne: true } }, {
+          $set: { status: "interrupted", restartAfter: new Date(Date.now() + LEASE_MS2) },
+          $push: { notes: { $each: ["Kh\xF4ng th\u1EC3 ho\xE0n t\u1EA5t l\u01B0\u1EE3t \u0111\u1EA9y t\u1ED3n."], $slice: -20 } }
+        }, OPTIONS);
+      }
+    } catch {
+      console.warn("[StockPushJob] Kh\xF4ng th\u1EC3 \u0111\u1ECDc ho\u1EB7c l\u01B0u tr\u1EA1ng th\xE1i t\xE1c v\u1EE5.");
+    } finally {
+      ticking = false;
+    }
+  };
+  void tick();
+  setInterval(() => void tick(), 5e3).unref();
+}
+
+// models/User.js
+var import_mongoose17 = __toESM(require("mongoose"), 1);
+var userSchema = new import_mongoose17.default.Schema({
   username: {
     type: String,
     required: true,
@@ -130051,7 +130145,7 @@ userSchema.methods.hasAnyPermission = function(permissions) {
   if (!Array.isArray(permissions)) return false;
   return permissions.some((p) => this.hasPermission(p));
 };
-var User = import_mongoose16.default.model("User", userSchema);
+var User = import_mongoose17.default.model("User", userSchema);
 var User_default = User;
 
 // middlewares/rbac.js
@@ -130108,18 +130202,18 @@ function corsMiddleware(req, res, next) {
 var cors_default = corsMiddleware;
 
 // middlewares/dbReady.js
-var import_mongoose17 = __toESM(require("mongoose"), 1);
+var import_mongoose18 = __toESM(require("mongoose"), 1);
 function dbReadyMiddleware(req, res, next) {
   const pathName = String(req.path || req.originalUrl || "").split("?")[0];
   if (!pathName.startsWith("/api/")) return next();
   const allowWithoutDb = pathName === "/api/login" || pathName.startsWith("/api/health") || pathName.startsWith("/api/auth/") || pathName === "/api/shopee/callback" || pathName === "/api/shopee/oauth/complete" || pathName === "/api/shopee/webhook" || pathName === "/api/tiktok/callback" || pathName.startsWith("/api/public/") || pathName.startsWith("/api/shopee/ship-order") || pathName === "/api/shopee/print-document";
   if (allowWithoutDb) return next();
-  if (import_mongoose17.default.connection.readyState !== 1) {
+  if (import_mongoose18.default.connection.readyState !== 1) {
     return res.status(503).json({
       success: false,
       message: "Database \u0111ang k\u1EBFt n\u1ED1i, vui l\xF2ng th\u1EED l\u1EA1i sau",
       error: "database_connecting",
-      readyState: import_mongoose17.default.connection.readyState
+      readyState: import_mongoose18.default.connection.readyState
     });
   }
   return next();
@@ -134786,7 +134880,7 @@ var import_express22 = __toESM(require_express2(), 1);
 // controllers/ordersController.js
 var import_fs23 = __toESM(require("fs"), 1);
 var import_path23 = __toESM(require("path"), 1);
-var import_mongoose18 = __toESM(require("mongoose"), 1);
+var import_mongoose19 = __toESM(require("mongoose"), 1);
 init_appPaths();
 
 // utils/orderPdfAvailability.js
@@ -136957,7 +137051,7 @@ function docHasValidTracking(doc) {
 var GHOST_ORDER_SNS = ["261001FRS927QE", "261001F7MD71RC", "261001F4MQ09N9"];
 async function deleteGhostOrders(_req, res) {
   try {
-    const Order2 = import_mongoose18.default.models.Order;
+    const Order2 = import_mongoose19.default.models.Order;
     if (!isMongoReady() || !Order2) {
       return res.status(503).json({
         success: false,
@@ -136995,14 +137089,14 @@ async function migrateTrackingFlag(_req, res) {
     batches: 0
   };
   try {
-    if (!isMongoReady() || import_mongoose18.default.connection.readyState !== 1 || !import_mongoose18.default.connection.db) {
+    if (!isMongoReady() || import_mongoose19.default.connection.readyState !== 1 || !import_mongoose19.default.connection.db) {
       return res.status(503).json({
         success: false,
         error: "mongodb_not_ready",
         message: "MongoDB ch\u01B0a s\u1EB5n s\xE0ng."
       });
     }
-    const col = import_mongoose18.default.connection.db.collection("orders");
+    const col = import_mongoose19.default.connection.db.collection("orders");
     while (stats.batches < MIGRATE_TRACKING_MAX_BATCHES) {
       const docs = await col.find({ has_tracking: { $exists: false } }).project({
         _id: 1,
@@ -137076,14 +137170,14 @@ function nestedStubIsUnpaid(nested) {
 async function healCorruptedFlags(_req, res) {
   let healedCount = 0;
   try {
-    if (!isMongoReady() || import_mongoose18.default.connection.readyState !== 1 || !import_mongoose18.default.connection.db) {
+    if (!isMongoReady() || import_mongoose19.default.connection.readyState !== 1 || !import_mongoose19.default.connection.db) {
       return res.status(503).json({
         success: false,
         error: "mongodb_not_ready",
         healedCount: 0
       });
     }
-    const col = import_mongoose18.default.connection.db.collection("orders");
+    const col = import_mongoose19.default.connection.db.collection("orders");
     let batches = 0;
     while (batches < HEAL_CORRUPT_MAX_BATCHES) {
       const docs = await col.find(HEAL_CORRUPT_FILTER).project({
@@ -141605,23 +141699,23 @@ async function parseOrderAddress(req, res) {
 }
 
 // controllers/orderDraftsController.js
-var import_node_crypto11 = require("node:crypto");
-var import_mongoose20 = __toESM(require("mongoose"), 1);
+var import_node_crypto12 = require("node:crypto");
+var import_mongoose21 = __toESM(require("mongoose"), 1);
 
 // models/OrderDraft.js
-var import_mongoose19 = __toESM(require("mongoose"), 1);
-var schema = new import_mongoose19.default.Schema({
+var import_mongoose20 = __toESM(require("mongoose"), 1);
+var schema = new import_mongoose20.default.Schema({
   _id: String,
   number: { type: String, required: true },
   kind: { type: String, enum: ["pos", "manual"], required: true },
   state: { type: String, enum: ["draft", "converting", "converted"], default: "draft" },
   version: { type: Number, default: 1 },
-  payload: import_mongoose19.default.Schema.Types.Mixed,
-  formState: import_mongoose19.default.Schema.Types.Mixed,
-  storeInfo: import_mongoose19.default.Schema.Types.Mixed,
-  result: import_mongoose19.default.Schema.Types.Mixed
+  payload: import_mongoose20.default.Schema.Types.Mixed,
+  formState: import_mongoose20.default.Schema.Types.Mixed,
+  storeInfo: import_mongoose20.default.Schema.Types.Mixed,
+  result: import_mongoose20.default.Schema.Types.Mixed
 }, { timestamps: true, bufferCommands: false, autoIndex: false, collection: "order_drafts" });
-var OrderDraft_default = import_mongoose19.default.models.OrderDraft || import_mongoose19.default.model("OrderDraft", schema);
+var OrderDraft_default = import_mongoose20.default.models.OrderDraft || import_mongoose20.default.model("OrderDraft", schema);
 
 // controllers/orderDraftsController.js
 var text = (v, max = 1e3) => String(v ?? "").trim().slice(0, max);
@@ -141648,7 +141742,7 @@ var publicDraft = (doc) => {
   return { ...rest, id: _id };
 };
 function ready(res) {
-  if (import_mongoose20.default.connection.readyState === 1) return true;
+  if (import_mongoose21.default.connection.readyState === 1) return true;
   res.status(503).json({ success: false, error: "Ch\u01B0a k\u1EBFt n\u1ED1i c\u01A1 s\u1EDF d\u1EEF li\u1EC7u. \u0110\u01A1n nh\xE1p ch\u01B0a \u0111\u01B0\u1EE3c l\u01B0u, vui l\xF2ng th\u1EED l\u1EA1i." });
   return false;
 }
@@ -141746,7 +141840,7 @@ async function saveOrderDraft(req, res) {
   } catch (error) {
     return res.status(400).json({ success: false, error: error.message });
   }
-  const id = text(req.params.id || req.body.id || (0, import_node_crypto11.randomUUID)(), 100);
+  const id = text(req.params.id || req.body.id || (0, import_node_crypto12.randomUUID)(), 100);
   if (!/^[a-zA-Z0-9-]{10,100}$/.test(id)) return res.status(400).json({ success: false, error: "M\xE3 nh\xE1p kh\xF4ng h\u1EE3p l\u1EC7." });
   try {
     if (!req.params.id) {
@@ -143266,7 +143360,7 @@ function validateShopeeLeafCategoryId(categoryIdRaw, cache) {
 init_wooCommerce();
 
 // services/wooCommerceOrderSync.js
-var import_node_crypto12 = __toESM(require("node:crypto"), 1);
+var import_node_crypto13 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var WOO_SYNC_INTERVAL_MS = 6e4;
@@ -143284,7 +143378,7 @@ function wooSyncIntervalMs(env2 = process.env) {
 }
 function wooShopSyncKey(shop) {
   const url2 = String(shop.wooUrl || "").trim().replace(/\/+$/, "").toLowerCase();
-  return `woo-orders:${import_node_crypto12.default.createHash("sha256").update(url2).digest("hex")}`;
+  return `woo-orders:${import_node_crypto13.default.createHash("sha256").update(url2).digest("hex")}`;
 }
 function createWooCommerceOrderSync(deps23) {
   const fetchOrders = deps23.fetchOrders || fetchWooCommerceOrders;
@@ -143309,7 +143403,7 @@ function createWooCommerceOrderSync(deps23) {
       let totalOrdersImported = 0;
       for (const shop of shops) {
         const key = wooShopSyncKey(shop);
-        const token = import_node_crypto12.default.randomUUID();
+        const token = import_node_crypto13.default.randomUUID();
         let claimed = false;
         let imported = 0;
         try {
@@ -143406,9 +143500,9 @@ function scheduleWooCommerceOrderSync(deps23) {
 }
 
 // services/wooCommerceSyncState.js
-var import_mongoose21 = __toESM(require("mongoose"), 1);
-var LEASE_MS2 = 5 * 6e4;
-function createWooCommerceSyncState(getCollection = () => import_mongoose21.default.connection.db.collection("woocommerce_sync_state")) {
+var import_mongoose22 = __toESM(require("mongoose"), 1);
+var LEASE_MS3 = 5 * 6e4;
+function createWooCommerceSyncState(getCollection = () => import_mongoose22.default.connection.db.collection("woocommerce_sync_state")) {
   const options = { timeoutMS: 15e3 };
   async function ownedUpdate(key, token, patch) {
     const result = await getCollection().updateOne(
@@ -143420,24 +143514,24 @@ function createWooCommerceSyncState(getCollection = () => import_mongoose21.defa
   }
   return {
     async claim(key, token, { incremental, intervalMs }) {
-      const collection = getCollection();
+      const collection2 = getCollection();
       try {
-        await collection.updateOne({ _id: key }, { $setOnInsert: { cursorAt: null, leaseUntil: /* @__PURE__ */ new Date(0) } }, { ...options, upsert: true });
+        await collection2.updateOne({ _id: key }, { $setOnInsert: { cursorAt: null, leaseUntil: /* @__PURE__ */ new Date(0) } }, { ...options, upsert: true });
       } catch (err) {
         if (err?.code !== 11e3) throw err;
       }
       const now = /* @__PURE__ */ new Date();
       const filter2 = { _id: key, leaseUntil: { $lte: now }, ...incremental ? { $or: [{ lastAutoStartedAt: { $exists: false } }, { lastAutoStartedAt: { $lte: new Date(now.getTime() - intervalMs) } }] } : {} };
-      return collection.findOneAndUpdate(filter2, {
+      return collection2.findOneAndUpdate(filter2, {
         $set: {
           owner: token,
-          leaseUntil: new Date(now.getTime() + LEASE_MS2),
+          leaseUntil: new Date(now.getTime() + LEASE_MS3),
           lastAttemptAt: now,
           ...incremental ? { lastAutoStartedAt: now } : {}
         }
       }, { ...options, returnDocument: "after", includeResultMetadata: false });
     },
-    renew: (key, token) => ownedUpdate(key, token, { leaseUntil: new Date(Date.now() + LEASE_MS2) }),
+    renew: (key, token) => ownedUpdate(key, token, { leaseUntil: new Date(Date.now() + LEASE_MS3) }),
     save: (key, token, patch) => ownedUpdate(key, token, patch),
     async release(key, token) {
       await getCollection().updateOne(
@@ -143607,7 +143701,7 @@ async function updateWooCommerceOrderStatus(req, res) {
 init_wooCommerce();
 
 // services/wooCommerceProductSync.js
-var import_node_crypto13 = __toESM(require("node:crypto"), 1);
+var import_node_crypto14 = __toESM(require("node:crypto"), 1);
 init_wooCommerce();
 init_concurrency();
 var DEFAULT_WOO_SYNC_CONFIG = {
@@ -143652,7 +143746,7 @@ function buildProductWooSyncHash(product, pricingConfig) {
     s: Math.max(0, Math.round(Number(c?.stock) || 0)),
     p: computeWooPrices(c?.sellingPrice, pricingConfig)
   }));
-  return import_node_crypto13.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
+  return import_node_crypto14.default.createHash("sha1").update(JSON.stringify(sig)).digest("hex").slice(0, 12);
 }
 function groupFlatShopeeProductsForWoo(products = []) {
   const byItemId = /* @__PURE__ */ new Map();
@@ -144292,19 +144386,19 @@ function createWooCommerceProductSync(deps23) {
 }
 
 // modules/orders/orderWorkLock.js
-var import_node_crypto14 = __toESM(require("node:crypto"), 1);
-var import_mongoose22 = __toESM(require("mongoose"), 1);
+var import_node_crypto15 = __toESM(require("node:crypto"), 1);
+var import_mongoose23 = __toESM(require("mongoose"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var completedOwners = /* @__PURE__ */ new Map();
 async function withOrderWorkLock(shopId, orderSn, work) {
   if (!/^\d+$/.test(String(shopId)) || !/^[a-zA-Z0-9-]+$/.test(String(orderSn))) {
     throw new Error("webhook_order_key_invalid");
   }
-  const db = import_mongoose22.default.connection.db;
-  if (import_mongoose22.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
+  const db = import_mongoose23.default.connection.db;
+  if (import_mongoose23.default.connection.readyState !== 1 || !db) throw new Error("mongodb_not_ready");
   const locks = db.collection("shopee_order_work_locks");
   const key = `${shopId}:${orderSn}`;
-  const owner = import_node_crypto14.default.randomUUID();
+  const owner = import_node_crypto15.default.randomUUID();
   if (completedOwners.has(key)) {
     await locks.deleteOne({ _id: key, owner: completedOwners.get(key) });
     completedOwners.delete(key);
@@ -145083,10 +145177,10 @@ async function processShopeeWebhookPayload(body) {
 
 // server.ts
 init_appPaths();
-var import_mongoose24 = __toESM(require("mongoose"), 1);
+var import_mongoose25 = __toESM(require("mongoose"), 1);
 
 // services/orderChangeStream.js
-var import_mongoose23 = __toESM(require("mongoose"), 1);
+var import_mongoose24 = __toESM(require("mongoose"), 1);
 var NEW_ORDER_FLUSH_MS = 300;
 var UPDATED_FLUSH_MS = 3e3;
 var STATUS_FLUSH_MS = 300;
@@ -145317,8 +145411,8 @@ function closeCurrentStream() {
 }
 function openStream() {
   if (stopped || unsupported) return;
-  const db = import_mongoose23.default.connection?.db;
-  if (import_mongoose23.default.connection?.readyState !== 1 || !db) {
+  const db = import_mongoose24.default.connection?.db;
+  if (import_mongoose24.default.connection?.readyState !== 1 || !db) {
     scheduleReconnect("mongo ch\u01B0a s\u1EB5n s\xE0ng");
     return;
   }
@@ -148970,8 +149064,8 @@ async function debugForceSyncHandedOverOrders(opts) {
     }));
     if (candidates.length === 0) {
       try {
-        const { default: mongoose25 } = await import("mongoose");
-        const col = mongoose25.connection?.db?.collection("orders");
+        const { default: mongoose26 } = await import("mongoose");
+        const col = mongoose26.connection?.db?.collection("orders");
         if (col) {
           const rawHanded = await col.countDocuments({
             $or: [
@@ -161911,7 +162005,7 @@ async function startServer() {
   app.use(import_express33.default.json({ limit: "50mb" }));
   app.use(import_express33.default.urlencoded({ limit: "50mb", extended: true }));
   const orderPushOptions = {
-    getDb: () => isMongoReady() ? import_mongoose24.default.connection.db : void 0,
+    getDb: () => isMongoReady() ? import_mongoose25.default.connection.db : void 0,
     subject: process.env.ORDER_PUSH_SUBJECT || APP_BASE_URL4
   };
   mountOrderPushRoutes(app, {
@@ -161947,6 +162041,26 @@ async function startServer() {
       res.json(await setStockAlertEnabled(req.body.enabled));
     } catch {
       res.status(503).json({ error: "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c tr\u1EA1ng th\xE1i \u0111\u1ED1i so\xE1t t\u1ED3n kho." });
+    }
+  });
+  app.get("/api/sync-stock/jobs/current", authMiddleware, requireAdmin, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json({ job: await readStockPushJob() });
+    } catch {
+      res.status(503).json({ error: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c ti\u1EBFn \u0111\u1ED9 \u0111\u1EA9y t\u1ED3n kho." });
+    }
+  });
+  app.post("/api/sync-stock/jobs", authMiddleware, requireAdmin, async (req, res) => {
+    const confirmed = req.body?.confirmedJobId;
+    if (confirmed !== void 0 && (typeof confirmed !== "string" || !/^[a-f0-9-]{36}$/.test(confirmed))) {
+      return res.status(400).json({ error: "M\xE3 t\xE1c v\u1EE5 kh\xF4ng h\u1EE3p l\u1EC7." });
+    }
+    try {
+      const job = await enqueueStockPushJob(confirmed);
+      return res.status(job?.status === "interrupted" ? 409 : 202).json({ job });
+    } catch {
+      return res.status(503).json({ error: "Ch\u01B0a x\xE1c nh\u1EADn \u0111\u01B0\u1EE3c t\xE1c v\u1EE5. H\xE3y ki\u1EC3m tra l\u1EA1i ti\u1EBFn \u0111\u1ED9 tr\u01B0\u1EDBc khi g\u1EEDi l\u1EA1i." });
     }
   });
   app.get("/api/orders/system/heal-corrupted-flags", authMiddleware, systemLimiter, requireAdmin, healCorruptedFlags);
@@ -167009,6 +167123,92 @@ async function startServer() {
             models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true })
           });
           return { next: page.next, report };
+        });
+        startStockPushWorker(async ({ renew, beforeSend, record }) => {
+          let cursor = "";
+          do {
+            await renew();
+            const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE, true);
+            for (const { id, row } of page.entries) {
+              await renew();
+              const shopId = String(row.shopId ?? "").trim();
+              const itemId = String(row.itemId ?? "").trim();
+              const modelId = String(row.modelId ?? "").trim().replace(/^0$/, "");
+              const productId = String(row.linkedProductId ?? "").trim();
+              const identify = (entry) => [entry.shopId, entry.itemId, entry.modelId, entry.linkedProductId].map((value) => String(value ?? "").trim()).join(":");
+              const note = (text2) => `[${shopId || "?"}/${itemId || "?"}${modelId ? `/${modelId}` : ""}] ${text2}`;
+              const numeric = (value) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+              if (!id || !numeric(shopId) || !numeric(itemId) || modelId && !numeric(modelId) || !productId) {
+                await record({ outcome: "skipped", note: note("Li\xEAn k\u1EBFt kh\xF4ng \u0111\u1EE7 th\xF4ng tin.") });
+                continue;
+              }
+              const auth = await getShopeeAccessTokenForApi(shopId).catch(() => null);
+              if (!auth?.token || String(auth.apiShopId) !== shopId) {
+                await record({ outcome: "failed", note: note("Kh\xF4ng l\u1EA5y \u0111\u01B0\u1EE3c quy\u1EC1n truy c\u1EADp \u0111\xFAng shop.") });
+                continue;
+              }
+              const base = await shopeeGetItemBaseInfo(shopId, auth.token, [itemId]).catch(() => null);
+              const items = base?.response?.item_list;
+              const item = !base?.error && Array.isArray(items) ? items.find((value) => String(value?.item_id) === itemId) : null;
+              const flag = item?.has_model;
+              let target = null;
+              if (modelId && [true, 1, "1"].includes(flag)) {
+                const modelData = await shopeeGetModelList(shopId, auth.token, itemId, { summaryOnly: true }).catch(() => null);
+                if (modelData && !modelData.error) {
+                  target = parseModelListFromResponse(modelData).models.find((value) => String(value?.model_id) === modelId);
+                }
+              } else if (!modelId && [false, 0, "0"].includes(flag)) target = item;
+              if (!target) {
+                await record({ outcome: "failed", note: note("Kh\xF4ng x\xE1c minh \u0111\u01B0\u1EE3c s\u1EA3n ph\u1EA9m ho\u1EB7c ph\xE2n lo\u1EA1i tr\xEAn Shopee.") });
+                continue;
+              }
+              const locations = target.stock_info_v2?.seller_stock;
+              if (Array.isArray(locations) && locations.length > 1) {
+                await record({ outcome: "skipped", note: note("C\xF3 nhi\u1EC1u kho Shopee, ch\u01B0a x\xE1c \u0111\u1ECBnh \u0111\u01B0\u1EE3c kho nh\u1EADn t\u1ED3n.") });
+                continue;
+              }
+              const locationId = String(locations?.[0]?.location_id ?? "").trim();
+              await sleep(SHOPEE_PRODUCT_API_DELAY_MS2);
+              const fresh = await loadShopeeStockAlertPage("", 1, true, id);
+              const latest = fresh.entries[0]?.row;
+              const children = (value) => value?.children?.length ? value.children : value?.children_models ?? [];
+              const matches = fresh.products.flatMap((product) => [product, ...children(product)]).filter((value) => String(value.id ?? "") === productId);
+              const stock = matches[0]?.stock;
+              if (!latest || identify(latest) !== identify(row) || matches.length !== 1 || children(matches[0]).length || typeof stock !== "number" || !Number.isSafeInteger(stock) || stock < 0) {
+                await record({ outcome: "skipped", note: note("Li\xEAn k\u1EBFt \u0111\xE3 \u0111\u1ED5i ho\u1EB7c t\u1ED3n Kho g\u1ED1c kh\xF4ng h\u1EE3p l\u1EC7.") });
+                continue;
+              }
+              await beforeSend();
+              let result;
+              try {
+                const apiPath = "/api/v2/product/update_stock";
+                const timestamp2 = Math.floor(Date.now() / 1e3);
+                const sign2 = shopeeSign(apiPath, timestamp2, auth.token, shopId);
+                const url2 = `${SHOPEE_HOST}${apiPath}?partner_id=${SHOPEE_PARTNER_ID}&timestamp=${timestamp2}&access_token=${auth.token}&shop_id=${shopId}&sign=${sign2}`;
+                result = await shopeePostJsonWithRetry(url2, {
+                  item_id: Number(itemId),
+                  stock_list: [buildShopeeUpdateStockEntry(stock, modelId, locationId)]
+                }, `POST ${apiPath} item_id=${itemId}`, { maxAttempts: 1, timeoutMs: 2e4 });
+              } catch {
+                await record({ outcome: "uncertain", note: note("M\u1EA5t k\u1EBFt n\u1ED1i sau khi g\u1EEDi; c\u1EA7n ki\u1EC3m tra t\u1ED3n tr\xEAn Shopee.") });
+                return;
+              }
+              const { json: json2, httpStatus } = result;
+              const sameModel = (value) => String(value?.model_id ?? "").replace(/^0$/, "") === modelId;
+              const successes = json2?.response?.success_list;
+              const failures = json2?.response?.failure_list;
+              if (httpStatus >= 500 || json2?.error === "json_parse_error") {
+                await record({ outcome: "uncertain", note: note("Shopee kh\xF4ng x\xE1c nh\u1EADn k\u1EBFt qu\u1EA3 ghi t\u1ED3n.") });
+              } else if (httpStatus >= 400 || json2?.error || Array.isArray(failures) && failures.some(sameModel)) {
+                await record({ outcome: "failed", note: note("Shopee t\u1EEB ch\u1ED1i c\u1EADp nh\u1EADt t\u1ED3n.") });
+              } else if (Array.isArray(successes) && successes.some(sameModel)) {
+                await record({ outcome: "sent" });
+              } else {
+                await record({ outcome: "uncertain", note: note("Thi\u1EBFu x\xE1c nh\u1EADn cho \u0111\xFAng ph\xE2n lo\u1EA1i.") });
+              }
+            }
+            cursor = page.next;
+          } while (cursor);
         });
         void clearHandedOverFlagsForShippedOrders().then((r2) => {
           if (r2.modified > 0) {

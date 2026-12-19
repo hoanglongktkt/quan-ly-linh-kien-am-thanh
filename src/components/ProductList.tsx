@@ -295,6 +295,41 @@ export default function ProductList({
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [syncingProductId, setSyncingProductId] = useState<string | null>(null);
   const [isSyncingAllStock, setIsSyncingAllStock] = useState(false);
+  const [stockPushJob, setStockPushJob] = useState<{
+    jobId: string; status: 'queued' | 'running' | 'finished' | 'interrupted';
+    sent: number; skipped: number; failed: number; uncertain: number; notes: string[]; restartAfter?: string;
+  } | null>(null);
+  const [stockPushReadError, setStockPushReadError] = useState(false);
+  const stockPushActive = stockPushJob?.status === 'queued' || stockPushJob?.status === 'running';
+
+  useEffect(() => {
+    if (isSyncingAllStock) return;
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      let delay = 15_000;
+      try {
+        const response = await fetch('/api/sync-stock/jobs/current', {
+          signal: controller.signal, cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) throw new Error('Không đọc được tiến độ.');
+        const data = await parseJsonResponse<{ job: typeof stockPushJob }>(response);
+        if (!data || !('job' in data)) throw new Error('Phản hồi tiến độ không hợp lệ.');
+        if (controller.signal.aborted) return;
+        setStockPushJob(data.job);
+        setStockPushReadError(false);
+        if (data.job?.status === 'queued' || data.job?.status === 'running') delay = 3000;
+      } catch {
+        if (!controller.signal.aborted) setStockPushReadError(true);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, delay);
+      }
+    };
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [isSyncingAllStock]);
   const [savingImportPriceId, setSavingImportPriceId] = useState<string | null>(null);
   const [savingAllVariantsParentId, setSavingAllVariantsParentId] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
@@ -549,48 +584,32 @@ export default function ProductList({
       showActionToast('Chưa đăng nhập.');
       return;
     }
-    if (isSyncingAllStock) return;
+    if (isSyncingAllStock || stockPushActive) return;
+    const interrupted = stockPushJob?.status === 'interrupted' ? stockPushJob : null;
+    if (interrupted) {
+      if (Date.parse(interrupted.restartAfter ?? '') > Date.now()) {
+        showActionToast('Chưa thể chạy lại. Hãy kiểm tra tồn trên Shopee và đợi hết thời gian khóa.');
+        return;
+      }
+      if (!window.confirm('Lượt trước bị gián đoạn. Chỉ chạy lượt mới sau khi đã kiểm tra tồn trên Shopee. Bạn xác nhận chạy lại?')) return;
+    }
     setIsSyncingAllStock(true);
     setShopeeSyncError(null);
-    setActionToastOk(false);
-    setActionToast('Đang đẩy toàn bộ tồn kho lên Shopee...');
     try {
-      const response = await fetch('/api/sync-stock', {
+      const response = await fetch('/api/sync-stock/jobs', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify(interrupted ? { confirmedJobId: interrupted.jobId } : {}),
       });
-      const data = await parseJsonResponse(response);
-      if (!response.ok || data?.success === false) {
-        const details = Array.isArray(data?.shopeeErrors) ? data.shopeeErrors.join(' | ') : '';
-        throw new Error(String(data?.message || data?.error || details || `Đồng bộ tồn kho thất bại (HTTP ${response.status})`));
+      const data = await parseJsonResponse<{ job?: typeof stockPushJob; error?: string }>(response);
+      if (data?.job) setStockPushJob(data.job);
+      if (response.status !== 202 || !data?.job) {
+        throw new Error(data?.error || 'Chưa xác nhận được yêu cầu. Hãy xem trạng thái trước khi thử lại.');
       }
-      const pushed = Number(data?.shopee?.pushed ?? data?.pushed ?? 0);
-      const warnings = Array.isArray(data?.warnings) ? data.warnings : (Array.isArray(data?.shopee?.warnings) ? data.shopee.warnings : []);
-      const stale = Array.isArray(data?.shopee?.staleSkus) ? data.shopee.staleSkus : [];
-      const summary = `Đã đồng bộ ${pushed} SKU lên Shopee${warnings.length || stale.length ? `, ${warnings.length + stale.length} cảnh báo` : ''}.`;
-      showActionToast(summary, true, 5000);
-      onAddLog({
-        id: `sync-all-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        channel: 'shopee',
-        type: 'stock_sync',
-        status: 'success',
-        message: data?.message || summary,
-      });
-    } catch (err: any) {
-      const msg = err?.message || 'Đồng bộ tồn kho thất bại.';
-      setActionToast(null);
-      const lines = formatShopeeSyncAlertLines(msg);
-      setShopeeSyncError(lines.length > 0 ? lines : [msg]);
-      onAddLog({
-        id: `sync-all-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        channel: 'shopee',
-        type: 'stock_sync',
-        status: 'failed',
-        message: (lines.length > 0 ? lines : [msg]).join(' | '),
-      });
+      setStockPushReadError(false);
+      showActionToast('Đã nhận yêu cầu đẩy tồn kho. Xem tiến độ ngay bên dưới.', true);
+    } catch (err: unknown) {
+      setShopeeSyncError([err instanceof Error ? err.message : 'Chưa xác nhận được yêu cầu đẩy tồn kho.']);
     } finally {
       setIsSyncingAllStock(false);
     }
@@ -1322,9 +1341,29 @@ export default function ProductList({
                 <RefreshCw className="w-3.5 h-3.5 text-white" style={{ animationDuration: isInitializing ? '2s' : '0s' }} />
                 <span>Khởi tạo từ sàn</span>
               </button>
-              <ShopeeStockAlerts onSyncNow={handleSyncAllStock} syncNowBusy={isSyncingAllStock} />
+              <ShopeeStockAlerts onSyncNow={handleSyncAllStock} syncNowBusy={isSyncingAllStock || stockPushActive} />
             </div>
           </div>
+          {(stockPushJob || stockPushReadError) && (
+            <div role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+              {stockPushJob && (
+                <>
+                  <p><strong>Đẩy tồn lên Shopee: </strong>
+                    {stockPushJob.status === 'queued' ? 'Đang chờ chạy' : stockPushJob.status === 'running' ? 'Đang xử lý' :
+                      stockPushJob.status === 'interrupted' ? 'Đã gián đoạn — kiểm tra tồn Shopee trước khi chạy lại' :
+                      stockPushJob.failed || stockPushJob.skipped ? 'Đã kết thúc, có dòng lỗi hoặc bỏ qua' : 'Đã kết thúc'}
+                  </p>
+                  <p>Đã gửi {stockPushJob.sent} · Bỏ qua {stockPushJob.skipped} · Lỗi {stockPushJob.failed} · Chưa xác định {stockPushJob.uncertain}</p>
+                  {!!stockPushJob.notes?.length && (
+                    <ul className="mt-1 max-h-28 list-disc overflow-auto pl-5">
+                      {stockPushJob.notes.map((note, index) => <li key={index}>{note}</li>)}
+                    </ul>
+                  )}
+                </>
+              )}
+              {stockPushReadError && <p>Chưa đọc được tiến độ mới. Hệ thống sẽ tự kiểm tra lại.</p>}
+            </div>
+          )}
 
           <>
           {/* Search and Filters Bar */}

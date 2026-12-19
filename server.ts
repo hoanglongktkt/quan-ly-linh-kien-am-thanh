@@ -93,6 +93,7 @@ import { authMiddleware } from "./middlewares/auth.js";
 import { loginLimiter, apiLimiter, systemLimiter } from "./middlewares/rateLimiter.js";
 import { compareStockAlertPage, STOCK_ALERT_PAGE_SIZE } from "./modules/shopee-sync/stockAlerts";
 import { getStockAlertStatus, setStockAlertEnabled, startStockAlertMonitor } from "./modules/shopee-sync/stockAlertMonitor";
+import { enqueueStockPushJob, readStockPushJob, startStockPushWorker } from "./modules/shopee-sync/stockPushJob";
 import { requirePermission, requireRole, requireAdmin } from "./middlewares/rbac.js";
 import { warnJwtSecretOnStartup } from "./_lib/jwtSecret.js";
 import corsMiddleware from "./middlewares/cors.js";
@@ -23134,6 +23135,26 @@ async function startServer() {
       res.status(503).json({ error: "Không lưu được trạng thái đối soát tồn kho." });
     }
   });
+  app.get("/api/sync-stock/jobs/current", authMiddleware, requireAdmin, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json({ job: await readStockPushJob() });
+    } catch {
+      res.status(503).json({ error: "Không đọc được tiến độ đẩy tồn kho." });
+    }
+  });
+  app.post("/api/sync-stock/jobs", authMiddleware, requireAdmin, async (req, res) => {
+    const confirmed = req.body?.confirmedJobId;
+    if (confirmed !== undefined && (typeof confirmed !== "string" || !/^[a-f0-9-]{36}$/.test(confirmed))) {
+      return res.status(400).json({ error: "Mã tác vụ không hợp lệ." });
+    }
+    try {
+      const job = await enqueueStockPushJob(confirmed);
+      return res.status(job?.status === "interrupted" ? 409 : 202).json({ job });
+    } catch {
+      return res.status(503).json({ error: "Chưa xác nhận được tác vụ. Hãy kiểm tra lại tiến độ trước khi gửi lại." });
+    }
+  });
   app.get("/api/orders/system/heal-corrupted-flags", authMiddleware, systemLimiter, requireAdmin, healCorruptedFlags);
   app.get("/api/orders/system/migrate-tracking-flag", authMiddleware, systemLimiter, requireAdmin, migrateTrackingFlag);
   app.get("/api/orders/system/delete-ghost-orders", authMiddleware, systemLimiter, requireAdmin, deleteGhostOrders);
@@ -29146,6 +29167,95 @@ async function startServer() {
             models: (shopId, token, itemId) => shopeeGetModelList(shopId, token, itemId, { summaryOnly: true }),
           });
           return { next: page.next, report };
+        });
+        startStockPushWorker(async ({ renew, beforeSend, record }) => {
+          let cursor = "";
+          do {
+            await renew();
+            const page = await loadShopeeStockAlertPage(cursor, STOCK_ALERT_PAGE_SIZE, true);
+            for (const { id, row } of page.entries) {
+              await renew();
+              const shopId = String(row.shopId ?? "").trim();
+              const itemId = String(row.itemId ?? "").trim();
+              const modelId = String(row.modelId ?? "").trim().replace(/^0$/, "");
+              const productId = String(row.linkedProductId ?? "").trim();
+              const identify = (entry: typeof row) => [entry.shopId, entry.itemId, entry.modelId, entry.linkedProductId]
+                .map((value) => String(value ?? "").trim()).join(":");
+              const note = (text: string) => `[${shopId || "?"}/${itemId || "?"}${modelId ? `/${modelId}` : ""}] ${text}`;
+              const numeric = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+              if (!id || !numeric(shopId) || !numeric(itemId) || (modelId && !numeric(modelId)) || !productId) {
+                await record({ outcome: "skipped", note: note("Liên kết không đủ thông tin.") });
+                continue;
+              }
+              const auth = await getShopeeAccessTokenForApi(shopId).catch(() => null);
+              if (!auth?.token || String(auth.apiShopId) !== shopId) {
+                await record({ outcome: "failed", note: note("Không lấy được quyền truy cập đúng shop.") });
+                continue;
+              }
+              const base = await shopeeGetItemBaseInfo(shopId, auth.token, [itemId]).catch(() => null);
+              const items = base?.response?.item_list;
+              const item = !base?.error && Array.isArray(items) ? items.find((value) => String(value?.item_id) === itemId) : null;
+              const flag = item?.has_model;
+              let target = null;
+              if (modelId && [true, 1, "1"].includes(flag)) {
+                const modelData = await shopeeGetModelList(shopId, auth.token, itemId, { summaryOnly: true }).catch(() => null);
+                if (modelData && !modelData.error) {
+                  target = parseModelListFromResponse(modelData).models.find((value) => String(value?.model_id) === modelId);
+                }
+              } else if (!modelId && [false, 0, "0"].includes(flag)) target = item;
+              if (!target) {
+                await record({ outcome: "failed", note: note("Không xác minh được sản phẩm hoặc phân loại trên Shopee.") });
+                continue;
+              }
+              const locations = target.stock_info_v2?.seller_stock;
+              if (Array.isArray(locations) && locations.length > 1) {
+                await record({ outcome: "skipped", note: note("Có nhiều kho Shopee, chưa xác định được kho nhận tồn.") });
+                continue;
+              }
+              const locationId = String(locations?.[0]?.location_id ?? "").trim();
+              await sleep(SHOPEE_PRODUCT_API_DELAY_MS);
+              // Đọc lại liên kết và tồn sau các API kiểm tra để không gửi snapshot cũ.
+              const fresh = await loadShopeeStockAlertPage("", 1, true, id);
+              const latest = fresh.entries[0]?.row;
+              const children = (value: any) => value?.children?.length ? value.children : value?.children_models ?? [];
+              const matches = fresh.products.flatMap((product) => [product, ...children(product)])
+                .filter((value) => String(value.id ?? "") === productId);
+              const stock = matches[0]?.stock;
+              if (!latest || identify(latest) !== identify(row) || matches.length !== 1 || children(matches[0]).length ||
+                  typeof stock !== "number" || !Number.isSafeInteger(stock) || stock < 0) {
+                await record({ outcome: "skipped", note: note("Liên kết đã đổi hoặc tồn Kho gốc không hợp lệ.") });
+                continue;
+              }
+              await beforeSend();
+              let result;
+              try {
+                const apiPath = "/api/v2/product/update_stock";
+                const timestamp = Math.floor(Date.now() / 1000);
+                const sign = shopeeSign(apiPath, timestamp, auth.token, shopId);
+                const url = `${SHOPEE_HOST}${apiPath}?partner_id=${SHOPEE_PARTNER_ID}&timestamp=${timestamp}&access_token=${auth.token}&shop_id=${shopId}&sign=${sign}`;
+                result = await shopeePostJsonWithRetry(url, { item_id: Number(itemId),
+                  stock_list: [buildShopeeUpdateStockEntry(stock, modelId, locationId)],
+                }, `POST ${apiPath} item_id=${itemId}`, { maxAttempts: 1, timeoutMs: 20_000 });
+              } catch {
+                await record({ outcome: "uncertain", note: note("Mất kết nối sau khi gửi; cần kiểm tra tồn trên Shopee.") });
+                return;
+              }
+              const { json, httpStatus } = result;
+              const sameModel = (value: any) => String(value?.model_id ?? "").replace(/^0$/, "") === modelId;
+              const successes = json?.response?.success_list;
+              const failures = json?.response?.failure_list;
+              if (httpStatus >= 500 || json?.error === "json_parse_error") {
+                await record({ outcome: "uncertain", note: note("Shopee không xác nhận kết quả ghi tồn.") });
+              } else if (httpStatus >= 400 || json?.error || (Array.isArray(failures) && failures.some(sameModel))) {
+                await record({ outcome: "failed", note: note("Shopee từ chối cập nhật tồn.") });
+              } else if (Array.isArray(successes) && successes.some(sameModel)) {
+                await record({ outcome: "sent" });
+              } else {
+                await record({ outcome: "uncertain", note: note("Thiếu xác nhận cho đúng phân loại.") });
+              }
+            }
+            cursor = page.next;
+          } while (cursor);
         });
         // One-shot: dọn is_handed_over trên đơn đã SHIPPED (tránh kẹt tab ĐVVC).
         void clearHandedOverFlagsForShippedOrders()
