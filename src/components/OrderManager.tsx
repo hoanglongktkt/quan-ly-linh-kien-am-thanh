@@ -8878,7 +8878,8 @@ export default function OrderManager({
       onPrint: (e, order) => handlePrintButtonClickRef.current(e, order),
       onPrepare: handleSinglePrepare,
       onHandOver: (order) => {
-        void handOverOrderToCarrierRef.current(order);
+        // Nút trong tab hiện tại chỉ cập nhật trạng thái, không tự chuyển sang tab Đã giao ĐVVC.
+        void handOverOrderToCarrierRef.current(order, { switchTab: false });
       },
       onMarkPrinted: markPrintedStatusForOrders,
       onResetPrint: resetPrintStatusForOrders,
