@@ -9646,6 +9646,7 @@ const ORDER_LIST_UI_PROJECTION: Record<string, 1> = {
   "data.printedAt": 1,
   "data.printed_at": 1,
   "data.isPrepared": 1,
+  "data.autoConfirm.confirmedAt": 1,
   "data.is_handed_over": 1,
   "data.isHandedOverToCarrier": 1,
   "data.is_handed_over_to_carrier": 1,
