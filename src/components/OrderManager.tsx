@@ -2385,6 +2385,7 @@ export default function OrderManager({
     if (prev === activeSubTab) return;
     setSelectedShippingCarrier('all');
     setSelectedOrderIds([]);
+    setAutoConfirmChip(false);
   }, [activeSubTab]);
 
   // Sync URL khi đổi tab / nhóm Hủy-Hoàn — không fetch (tránh abort list khi bấm sub-tab).
@@ -4705,6 +4706,8 @@ export default function OrderManager({
   /** Công tắc tự động xác nhận đơn SPX (gửi kho) / GHN (lấy hàng) — lưu ở server, mặc định tắt. */
   const [autoConfirmEnabled, setAutoConfirmEnabled] = useState<boolean | null>(null);
   const [autoConfirmBusy, setAutoConfirmBusy] = useState(false);
+  /** Nhãn lọc trong tab Chờ lấy hàng: đơn hệ thống tự xác nhận và chưa in. */
+  const [autoConfirmChip, setAutoConfirmChip] = useState(false);
   smartPickSortRef.current = smartPickSort;
 
   /** Bật/tắt gom nhóm → server sort lại từ trang 1 (gom nhóm phải xuyên trang, không chỉ trang hiện tại). */
@@ -7730,6 +7733,10 @@ export default function OrderManager({
     return Number.isFinite(serverN) ? serverN : 0;
   };
 
+  /** Đơn hệ thống tự xác nhận (đã có cờ confirmedAt) và chưa in. */
+  const isAutoConfirmedWaitingPrint = (order: Order): boolean =>
+    Boolean(order.autoConfirm?.confirmedAt) && !isOrderPrintedEffective(order);
+
   /**
    * Chỉ lọc cục bộ: Shop + Sàn + Search + Print.
    * Backend đã lọc theo `?tab=` — CẤM filter lại activeSubTab (processed/unprocessed/...).
@@ -7755,6 +7762,7 @@ export default function OrderManager({
 
     if (printStatusFilter === 'printed' && !isOrderPrintedEffective(order)) return false;
     if (printStatusFilter === 'unprinted' && isOrderPrintedEffective(order)) return false;
+    if (activeSubTab === 'processed' && autoConfirmChip && !isAutoConfirmedWaitingPrint(order)) return false;
 
     return true;
   };
@@ -7794,7 +7802,14 @@ export default function OrderManager({
       searchQuery,
       printStatusFilter,
       activeSubTab,
+      autoConfirmChip,
     ],
+  );
+
+  const autoConfirmWaitingCount = useMemo(
+    () => (activeSubTab === 'processed' ? orders.filter(isAutoConfirmedWaitingPrint).length : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orders, activeSubTab],
   );
 
   /** Badge count ĐVVC — cùng logic getShippingCarrierGroup với filter list. */
@@ -10418,6 +10433,19 @@ export default function OrderManager({
             />
           </div>
         </div>
+        {activeSubTab === 'processed' && (
+          <button
+            type="button"
+            onClick={() => setAutoConfirmChip((v) => !v)}
+            className={`mt-3 text-xs font-bold px-3 py-1.5 rounded-full border transition-all cursor-pointer w-fit ${
+              autoConfirmChip
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Tự động xác nhận chờ in ({autoConfirmWaitingCount})
+          </button>
+        )}
         {activeSubTab === 'unprocessed' && (
           <label className="mt-3 flex items-center gap-2.5 select-none w-fit max-w-full" style={{ cursor: autoConfirmEnabled === null || autoConfirmBusy ? 'wait' : 'pointer' }}>
             <input

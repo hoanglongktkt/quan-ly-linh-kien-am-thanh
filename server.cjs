@@ -96348,6 +96348,15 @@ async function seedStoreFromArrays(products, listings) {
   await saveProductsToStoreAsync(products);
   await saveChannelListingsToStoreAsync(listings);
 }
+async function markAutoConfirmDone(orderSns) {
+  requireMongo();
+  const sns = [...new Set((orderSns || []).map((x2) => String(x2 || "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
+  if (!sns.length) return;
+  await OrderModel.updateMany(
+    { orderSn: { $in: sns } },
+    { $set: { "data.autoConfirm.confirmedAt": /* @__PURE__ */ new Date() } }
+  ).maxTimeMS(8e3);
+}
 async function markAutoConfirmSkipped(orderSns) {
   requireMongo();
   const sns = [...new Set((orderSns || []).map((x2) => String(x2 || "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
@@ -166232,6 +166241,11 @@ async function startServer() {
       });
       for (const [method, rows] of confirmedByMethod) {
         await persistConfirmedShipOrdersToMongo(rows, method);
+      }
+      if (confirmedRows.length > 0) {
+        await markAutoConfirmDone(confirmedRows.map((o) => String(o.orderSn || ""))).catch((err) => {
+          console.warn("[AutoConfirm] g\u1EAFn c\u1EDD t\u1EF1 \u0111\u1ED9ng x\xE1c nh\u1EADn l\u1ED7i:", err?.message || err);
+        });
       }
       if (confirmedRows.length > 0) {
         fireCreateShippingDocumentsForOrders(

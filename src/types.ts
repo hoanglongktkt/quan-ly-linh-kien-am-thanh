@@ -297,6 +297,8 @@ export interface Order {
   hasPdf?: boolean;
   readyToPrint?: boolean;
   isPrinted?: boolean;
+  /** Dấu vết tự động xác nhận (server ghi): confirmedAt = đã tự xác nhận thành công. */
+  autoConfirm?: { confirmedAt?: string | Date; lastError?: string; attempts?: number };
   /** URL PDF vận đơn đã tạo (in nhanh qua window.open, không gọi lại API). */
   labelUrl?: string;
   pdfUrl?: string;

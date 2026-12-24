@@ -525,6 +525,7 @@ import {
   claimAutoConfirmOrder,
   markAutoConfirmFailure,
   markAutoConfirmSkipped,
+  markAutoConfirmDone,
   bulkUpdateTrackingBySn,
   markOrdersHasPdfRows,
   markOrderHandedOverInStore,
@@ -27986,6 +27987,11 @@ async function startServer() {
 
       for (const [method, rows] of confirmedByMethod) {
         await persistConfirmedShipOrdersToMongo(rows, method);
+      }
+      if (confirmedRows.length > 0) {
+        await markAutoConfirmDone(confirmedRows.map((o: any) => String(o.orderSn || ""))).catch((err: any) => {
+          console.warn("[AutoConfirm] gắn cờ tự động xác nhận lỗi:", err?.message || err);
+        });
       }
       if (confirmedRows.length > 0) {
         // PDF lưu sẵn kho nội bộ; KHÔNG đánh dấu đã in.

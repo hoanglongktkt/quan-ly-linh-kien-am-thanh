@@ -13474,6 +13474,17 @@ export async function seedStoreFromArrays(
   await saveChannelListingsToStoreAsync(listings);
 }
 
+/** Gắn cờ đơn do hệ thống tự xác nhận thành công — dùng cho nhãn "Tự động xác nhận chờ in". */
+export async function markAutoConfirmDone(orderSns: string[]): Promise<void> {
+  requireMongo();
+  const sns = [...new Set((orderSns || []).map((x) => String(x || "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
+  if (!sns.length) return;
+  await OrderModel.updateMany(
+    { orderSn: { $in: sns } },
+    { $set: { "data.autoConfirm.confirmedAt": new Date() } },
+  ).maxTimeMS(8_000);
+}
+
 /** Đánh dấu đơn không thuộc nhóm tự động (để lượt quét sau không lặp lại ngay). */
 export async function markAutoConfirmSkipped(orderSns: string[]): Promise<void> {
   requireMongo();
