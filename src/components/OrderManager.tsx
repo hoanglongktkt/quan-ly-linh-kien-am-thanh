@@ -2618,7 +2618,11 @@ export default function OrderManager({
   const [donHuyList, setDonHuyList] = useState<ScanVerifiedItem[]>([]);
   const [daNhanHoanList, setDaNhanHoanList] = useState<ScanVerifiedItem[]>([]);
   const [scanStatModal, setScanStatModal] = useState<ScanStatModalKey | null>(null);
-  const [scanToast, setScanToast] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
+  const [scanToast, setScanToast] = useState<{
+    text: string;
+    type: 'success' | 'error' | 'warning';
+    rows?: { label: string; value: number }[];
+  } | null>(null);
   const [handingOverOrderId, setHandingOverOrderId] = useState<string | null>(null);
   const [confirmingReturnId, setConfirmingReturnId] = useState<string | null>(null);
   const [isBulkHandingOver, setIsBulkHandingOver] = useState(false);
@@ -2794,9 +2798,20 @@ export default function OrderManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusScanner]);
 
-  const showScanToast = (text: string, type: 'success' | 'error' | 'warning', durationMs = 2800) => {
-    setScanToast({ text, type });
-    setTimeout(() => setScanToast(null), durationMs);
+  // Hủy hẹn giờ cũ khi có toast mới — tránh toast trước tắt mất toast sau.
+  const scanToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showScanToast = (
+    text: string,
+    type: 'success' | 'error' | 'warning',
+    durationMs = 2800,
+    rows?: { label: string; value: number }[],
+  ) => {
+    if (scanToastTimerRef.current) clearTimeout(scanToastTimerRef.current);
+    setScanToast({ text, type, rows });
+    scanToastTimerRef.current = setTimeout(() => {
+      scanToastTimerRef.current = null;
+      setScanToast(null);
+    }, durationMs);
   };
 
   /** Chỉ clear kết quả quét phiên — giữ scannerPoolCache. */
@@ -8709,10 +8724,13 @@ export default function OrderManager({
       });
 
       // Chỉ 1 thông báo duy nhất trên màn quét, hiển thị 3s rồi mới đóng UI.
-      const successMsg = `Đã lưu thành công — Xuất kho ${safeXuat} · Hủy ${safeHuy} · Nhận hoàn ${safeHoan}${
-        failedScans.length ? ` · Bỏ qua ${failedScans.length}` : ''
-      }`;
-      showScanToast(successMsg, 'success', SCAN_RESULT_TOAST_MS);
+      const resultRows = [
+        { label: 'Xuất kho', value: safeXuat },
+        { label: 'Đơn hủy', value: safeHuy },
+        { label: 'Nhận hoàn', value: safeHoan },
+        ...(failedScans.length ? [{ label: 'Bỏ qua', value: failedScans.length }] : []),
+      ];
+      showScanToast('Đã lưu thành công', 'success', SCAN_RESULT_TOAST_MS, resultRows);
       setCameraScanResult(
         `✓ Đã lưu DB: Xuất kho ${safeXuat} · Hủy ${safeHuy} · Nhận hoàn ${safeHoan}`,
       );
@@ -9301,8 +9319,27 @@ export default function OrderManager({
                   : 'bg-rose-600 text-white'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="flex-1">{scanToast.text}</span>
+            {scanToast.rows?.length ? (
+              <div className="flex-1 min-w-0">
+                <p className="flex items-center gap-2 font-bold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  {scanToast.text}
+                </p>
+                <ul className="mt-2 divide-y divide-white/20 rounded-lg bg-black/15 text-sm">
+                  {scanToast.rows.map((row) => (
+                    <li key={row.label} className="flex items-center justify-between px-3 py-1.5">
+                      <span>{row.label}</span>
+                      <span className="font-black tabular-nums">{row.value}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span className="flex-1">{scanToast.text}</span>
+              </>
+            )}
           </div>
         )}
 
