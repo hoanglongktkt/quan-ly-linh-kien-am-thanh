@@ -4543,20 +4543,30 @@ export default function OrderManager({
     };
   }, [focusScanner, scannerMode, scannerSyncReady, cameraRestartKey]);
 
-  // Warm only the common handover pool while idle. The selected mode loads independently.
+  // Tải sẵn pool bàn giao rồi tới pool hủy/hoàn (tuần tự, không song song) khi đang rảnh.
   const scannerPrefetchAbortRef = React.useRef<AbortController | null>(null);
   useEffect(() => {
-    if (focusScanner || isScannerPoolFresh(scannerPoolCacheRef.current.handover)) return;
+    if (focusScanner) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void fetchScannerSyncPool('handover', { signal: controller.signal }).then((entry) => {
+    const warmMode = async (mode: ScannerMode) => {
+      if (controller.signal.aborted || isScannerPoolFresh(scannerPoolCacheRef.current[mode])) return;
+      try {
+        const entry = await fetchScannerSyncPool(mode, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setScannerPoolCache((prev) => {
-          const next = { ...prev, handover: entry };
+          const next = { ...prev, [mode]: entry };
           scannerPoolCacheRef.current = next;
           return next;
         });
-      }).catch(() => undefined);
+      } catch {
+        /* Prefetch nền lỗi thì bỏ qua — khi chọn chế độ sẽ tải lại có retry. */
+      }
+    };
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        await warmMode('handover');
+        await warmMode('return');
+      })();
     }, 1500);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [focusScanner]);
