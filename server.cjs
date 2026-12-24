@@ -163599,8 +163599,9 @@ async function startServer() {
       }
     }
     await mapWithConcurrency(
+      // Các shop chạy song song tối đa 3 (rate limit Shopee tính theo shop, token riêng từng shop).
       [...readyGroups, ...missingGroups],
-      1,
+      3,
       async ([storedShopId, group]) => {
         const deadlineController = new AbortController();
         const deadlineTimer = setTimeout(

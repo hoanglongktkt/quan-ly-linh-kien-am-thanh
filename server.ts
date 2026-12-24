@@ -24939,7 +24939,8 @@ async function startServer() {
       }
     }
     await mapWithConcurrency(
-      [...readyGroups, ...missingGroups], 1, async ([storedShopId, group]) => {
+      // Các shop chạy song song tối đa 3 (rate limit Shopee tính theo shop, token riêng từng shop).
+      [...readyGroups, ...missingGroups], 3, async ([storedShopId, group]) => {
         const deadlineController = new AbortController();
         const deadlineTimer = setTimeout(
           () => deadlineController.abort(new Error("batch_deadline:shopee_pdf")),
