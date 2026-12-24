@@ -2794,9 +2794,9 @@ export default function OrderManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusScanner]);
 
-  const showScanToast = (text: string, type: 'success' | 'error' | 'warning') => {
+  const showScanToast = (text: string, type: 'success' | 'error' | 'warning', durationMs = 2800) => {
     setScanToast({ text, type });
-    setTimeout(() => setScanToast(null), 2800);
+    setTimeout(() => setScanToast(null), durationMs);
   };
 
   /** Chỉ clear kết quả quét phiên — giữ scannerPoolCache. */
@@ -8509,6 +8509,7 @@ export default function OrderManager({
     }
 
     const SCAN_SAVE_TIMEOUT_MS = 90_000;
+    const SCAN_RESULT_TOAST_MS = 3_000;
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), SCAN_SAVE_TIMEOUT_MS);
     let shouldCloseScanner = false;
@@ -8697,31 +8698,16 @@ export default function OrderManager({
         message: `[QUÉT QR COMMIT] xuất kho ${safeXuat}, đơn hủy ${safeHuy}, nhận hoàn ${safeHoan}.`,
       });
 
-      // Toast trên màn quét + global — đọc ~1.5s rồi mới đóng UI.
-      const successMsg = `Đã lưu thành công — Xuất kho ${safeXuat} / Hủy ${safeHuy} / Nhận hoàn ${safeHoan}${
+      // Chỉ 1 thông báo duy nhất trên màn quét, hiển thị 3s rồi mới đóng UI.
+      const successMsg = `Đã lưu thành công — Xuất kho ${safeXuat} · Hủy ${safeHuy} · Nhận hoàn ${safeHoan}${
         failedScans.length ? ` · Bỏ qua ${failedScans.length}` : ''
       }`;
-      showScanToast(successMsg, 'success');
-      showToast(successMsg, 5500);
+      showScanToast(successMsg, 'success', SCAN_RESULT_TOAST_MS);
       setCameraScanResult(
         `✓ Đã lưu DB: Xuất kho ${safeXuat} · Hủy ${safeHuy} · Nhận hoàn ${safeHoan}`,
       );
-      if (failedScans.length > 0) {
-        const dup = failedScans.find((f) =>
-          String(f.reason || '').includes('ĐÃ ĐƯỢC QUÉT XÁC NHẬN'),
-        );
-        window.setTimeout(() => {
-          if (dup?.reason) {
-            playScanSound('error');
-            showScanToast(String(dup.reason), 'error');
-          }
-          showToast(
-            dup?.reason
-              ? String(dup.reason)
-              : `Bỏ qua ${failedScans.length} mã (trùng/không hợp lệ)`,
-            4500,
-          );
-        }, 1600);
+      if (failedScans.some((f) => String(f.reason || '').includes('ĐÃ ĐƯỢC QUÉT XÁC NHẬN'))) {
+        playScanSound('error');
       }
 
       // Pool đã cũ sau ghi DB — invalidate mode vừa quét để lần sau prefetch fresh.
@@ -8738,8 +8724,7 @@ export default function OrderManager({
         playScanSound('error');
         vibrateScan('error');
       }
-      showToast(failMsg, 7000);
-      showScanToast(failMsg, 'error');
+      showScanToast(failMsg, 'error', 5000);
       setCameraScanResult(`${failMsg} — còn ${codes.length} mã. Bấm Kết thúc để thử lại`);
       shouldResumeCamera = true;
     } finally {
@@ -8752,7 +8737,7 @@ export default function OrderManager({
         window.setTimeout(() => {
           isTearingDownScannerRef.current = false;
           closeScannerUiOnly();
-        }, 1500);
+        }, SCAN_RESULT_TOAST_MS);
       } else if (shouldResumeCamera) {
         isTearingDownScannerRef.current = false;
         window.setTimeout(() => {
@@ -9297,7 +9282,8 @@ export default function OrderManager({
 
         {scanToast && (
           <div
-            className={`fixed top-16 left-3 right-3 z-60 text-xs font-bold px-4 py-3 rounded-xl shadow-lg flex items-center gap-2 ${
+            role="status"
+            className={`fixed top-16 left-3 right-3 z-60 text-[13px] font-semibold leading-snug px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 animate-in fade-in slide-in-from-top-2 duration-200 ${
               scanToast.type === 'success'
                 ? 'bg-emerald-600 text-white'
                 : scanToast.type === 'warning'
