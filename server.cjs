@@ -154936,13 +154936,17 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
           );
         }
       };
+      const tCreate0 = Date.now();
       for (let i2 = 0; i2 < pendingRows.length; i2 += SHOPEE_SHIPPING_DOC_BULK_MAX) {
         await createChunk(pendingRows.slice(i2, i2 + SHOPEE_SHIPPING_DOC_BULK_MAX));
         if (i2 + SHOPEE_SHIPPING_DOC_BULK_MAX < pendingRows.length) {
           await sleepMs2(PRINT_WAYBILL_DOWNLOAD_PAUSE_MS);
         }
       }
+      console.warn(`[TIMING][Waybill] shop=${shopId} create=${Date.now() - tCreate0}ms rows=${pendingRows.length}`);
       let pollRows = [...pendingByOrder.values()].flat();
+      const tPoll0 = Date.now();
+      let pollAttemptsDone = 0;
       const readyRowKeys = /* @__PURE__ */ new Set();
       let firstReadyAttempt = 0;
       let pollIsolationCalls = 0;
@@ -154976,6 +154980,7 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
         for (let attempt = 1; attempt <= PRINT_WAYBILL_BATCH_POLL_MAX_ATTEMPTS; attempt++) {
           if (pollStopAt && Date.now() >= pollStopAt) break;
           if (opts?.signal?.aborted) break;
+          pollAttemptsDone = attempt;
           try {
             const items = await pollChunk(pollRows);
             const byKey = new Map(items.map((it) => [shippingDocRowKey(it), it]));
@@ -155017,6 +155022,7 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
             await sleepMs2(Math.min(intervalMs, remaining));
           }
         }
+        console.warn(`[TIMING][Waybill] shop=${shopId} poll=${Date.now() - tPoll0}ms attempts=${pollAttemptsDone} firstReadyAttempt=${firstReadyAttempt} stillPending=${pollRows.length}`);
         const orderedPendingSns = [...pendingByOrder.keys()];
         const readySns = [];
         for (const sn of orderedPendingSns) {
@@ -155052,6 +155058,7 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
         const singleSns = readySns.filter((sn) => pendingByOrder.get(sn)?.length === 1);
         const readyRows = singleSns.flatMap((sn) => pendingByOrder.get(sn) || []);
         const downloadFilename = singleSns.length === 1 ? `order_${singleSns[0]}.pdf` : buildCachedLabelFilename(singleSns);
+        const tDl0 = Date.now();
         if (readySns.length > 0 && readyRows.length > 0) {
           try {
             const downloadResult = await shopeeDownloadShippingDocument(
@@ -155112,6 +155119,7 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
             console.warn(`[Shopee Batch Waybill] BULK download:`, dlErr?.message || dlErr);
           }
         }
+        console.warn(`[TIMING][Waybill] shop=${shopId} download+split=${Date.now() - tDl0}ms single=${singleSns.length}`);
         const stillNeed = readySns.filter((sn) => pendingByOrder.has(sn));
         if (stillNeed.length > 0) {
           const settled = await mapWaybillSettled(
@@ -163047,6 +163055,7 @@ async function startServer() {
       console.log(
         `[Confirm Async ${jobId}] DONE ${summary.successCount}/${toShip.length} success (${Date.now() - t0}ms)`
       );
+      console.warn(`[TIMING][Confirm Async] TOTAL=${Date.now() - t0}ms orders=${toShip.length} success=${summary.successCount}`);
       setImmediate(() => {
         void (async () => {
           void prefetchTrackingAndLabelsAfterConfirm(confirmedRows).catch((primeErr) => {
@@ -163623,6 +163632,7 @@ async function startServer() {
             }
             return;
           }
+          const tEnrich0 = Date.now();
           const enrichDeadline = Math.min(deadlineAt, Date.now() + 15e3);
           const enrichController = new AbortController();
           const enrichTimer = setTimeout(() => enrichController.abort(new Error("enrich_timeout")), Math.max(1, enrichDeadline - Date.now()));
@@ -163642,6 +163652,7 @@ async function startServer() {
           } finally {
             clearTimeout(enrichTimer);
           }
+          console.warn(`[TIMING][${logPrefix}] shop=${shopId} n=${group.sns.length} auth+enrich=${Date.now() - tEnrich0}ms (t\xEDnh t\u1EEB sau auth)`);
           const allRows = [];
           for (const order of group.orders) {
             const orderSn = String(order?.orderSn || order?.order_sn || "").replace(/^shopee-/i, "").trim();
@@ -163668,6 +163679,7 @@ async function startServer() {
           console.log(
             `[${logPrefix}] BULK shop=${shopId} n=${group.sns.length} \u2014 create/poll/download 1 l\u1EA7n, kh\xF4ng for...of delay`
           );
+          const tBulk0 = Date.now();
           const batch = await runBeforeBatchDeadline(
             deadlineAt,
             `waybill_bulk:${storedShopId}`,
@@ -163676,6 +163688,7 @@ async function startServer() {
               signal: operationSignal
             })
           );
+          console.warn(`[TIMING][${logPrefix}] shop=${shopId} waybill_bulk=${Date.now() - tBulk0}ms ready=${(batch.readyOrderSns || []).length}/${group.sns.length}`);
           const readySet = new Set(batch.readyOrderSns || []);
           for (const orderSn of group.sns) {
             if (!readySet.has(orderSn)) continue;
@@ -164095,6 +164108,7 @@ async function startServer() {
       const printedOrders = payloadOrderSns.filter((orderSn) => !failedPdfSns.has(orderSn) && printedFromBatch.includes(orderSn));
       const printedCount = printedOrders.length;
       console.log(`[Batch Print Only] DONE ${printedCount}/${cleanSns.length} \u0111\u01A1n \u2192 ${batchUrl} (${Date.now() - t0}ms)`);
+      console.warn(`[TIMING][Batch Print Only] TOTAL=${Date.now() - t0}ms orders=${cleanSns.length} printed=${printedCount}`);
       if (wantBinary) {
         return sendMergedPdfBinary(res, mergedBytes, {
           filename: batchFilename,
