@@ -22136,11 +22136,6 @@ const SHIP_JOB_TTL_MS = 30 * 60 * 1000;
 const CONFIRM_ASYNC_BATCH_SIZE = 20;
 const CONFIRM_ASYNC_BATCH_PAUSE_MS = 300;
 const CONFIRM_ASYNC_DB_TIMEOUT_MS = 15_000;
-/**
- * Sau xác nhận, FE gọi batch-print ngay (sau buffer ~1-2s). Hoãn tác vụ nền lấy mã/tạo PDF
- * để chúng không giành 3 slot Shopee với lượt in, tránh gọi trùng get_tracking_number/create.
- */
-const CONFIRM_BACKGROUND_PREFETCH_DELAY_MS = 12_000;
 let confirmOnlyAsyncJobChain: Promise<void> = Promise.resolve();
 
 function createShipOrderJobId(): string {
@@ -24012,18 +24007,15 @@ async function startServer() {
       });
 
       setImmediate(() => {
+        void prefetchTrackingAndLabelsAfterConfirm(confirmedRows).catch((primeErr: any) => {
+          console.warn("[Confirm Only] BG tracking+PDF prefetch:", primeErr?.message || primeErr);
+        });
         void persistOrdersToDatabase(orders, confirmedRows).catch((err: any) => {
           console.warn("[Confirm Only] background persist failed:", err?.message || err);
         });
-        void (async () => {
-          await sleep(CONFIRM_BACKGROUND_PREFETCH_DELAY_MS);
-          void prefetchTrackingAndLabelsAfterConfirm(confirmedRows).catch((primeErr: any) => {
-            console.warn("[Confirm Only] BG tracking+PDF prefetch:", primeErr?.message || primeErr);
-          });
-          void syncConfirmedOrdersFromShopee(confirmedRows, shipMethod).catch((err: any) => {
-            console.warn("[Confirm Only] background sync failed:", err?.message || err);
-          });
-        })();
+        void syncConfirmedOrdersFromShopee(confirmedRows, shipMethod).catch((err: any) => {
+          console.warn("[Confirm Only] background sync failed:", err?.message || err);
+        });
       });
       return;
     } catch (error: any) {
@@ -24303,6 +24295,9 @@ async function startServer() {
 
       setImmediate(() => {
         void (async () => {
+          void prefetchTrackingAndLabelsAfterConfirm(confirmedRows).catch((primeErr: any) => {
+            console.error("[Confirm Async] BG tracking+PDF prefetch:", primeErr?.stack || primeErr);
+          });
           await sleep(200);
           try {
             await withOperationTimeout(
@@ -24313,10 +24308,7 @@ async function startServer() {
           } catch (persistErr: any) {
             console.error("[Confirm Async] background persist failed:", persistErr?.stack || persistErr);
           }
-          await sleep(CONFIRM_BACKGROUND_PREFETCH_DELAY_MS);
-          void prefetchTrackingAndLabelsAfterConfirm(confirmedRows).catch((primeErr: any) => {
-            console.error("[Confirm Async] BG tracking+PDF prefetch:", primeErr?.stack || primeErr);
-          });
+          await sleep(200);
           try {
             await syncConfirmedOrdersFromShopee(confirmedRows, shipMethod);
           } catch (syncErr: any) {
