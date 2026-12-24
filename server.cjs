@@ -153794,6 +153794,7 @@ var PRINT_WAYBILL_POLL_HTTP_TIMEOUT_MS = 8e3;
 var PRINT_WAYBILL_DOWNLOAD_TIMEOUT_CAP_MS = 2e4;
 var WAYBILL_BATCH_DEADLINE_MS = 12e4;
 var SHIP_ORDER_OPERATION_TIMEOUT_MS = 8e3;
+var SHIP_ORDER_CHUNK_CONCURRENCY = 3;
 var SHIP_ORDER_CHUNK_PAUSE_MS = 200;
 var SHOPEE_WAYBILL_PDF_MAX_BYTES = 25 * 1024 * 1024;
 var shopeeAddressListMemCache = /* @__PURE__ */ new Map();
@@ -155012,7 +155013,8 @@ async function batchDownloadShopeeWaybillPdf(shopId, orderList, opts) {
           if (attempt < PRINT_WAYBILL_BATCH_POLL_MAX_ATTEMPTS) {
             const remaining = pollStopAt ? pollStopAt - Date.now() : PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS;
             if (remaining <= 0) break;
-            await sleepMs2(Math.min(PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS, remaining));
+            const intervalMs = attempt <= 3 ? 1e3 : attempt <= 8 ? 1500 : PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS;
+            await sleepMs2(Math.min(intervalMs, remaining));
           }
         }
         const orderedPendingSns = [...pendingByOrder.keys()];
@@ -164736,7 +164738,7 @@ async function startServer() {
     const failedOrders = [];
     let completedCount = 0;
     console.log(
-      `[Ship Order Bulk] B\u1EAFt \u0111\u1EA7u x\xE1c nh\u1EADn ${toShip.length} \u0111\u01A1n \u2014 tu\u1EA7n t\u1EF1 for...of (1 process), pause=${SHIP_ORDER_CHUNK_PAUSE_MS}ms timeout=${SHIP_ORDER_OPERATION_TIMEOUT_MS}ms skipRecover=true.`
+      `[Ship Order Bulk] B\u1EAFt \u0111\u1EA7u x\xE1c nh\u1EADn ${toShip.length} \u0111\u01A1n \u2014 song song t\u1ED1i \u0111a ${SHIP_ORDER_CHUNK_CONCURRENCY} \u0111\u01A1n, timeout=${SHIP_ORDER_OPERATION_TIMEOUT_MS}ms skipRecover=true.`
     );
     await prewarmShopeeAddressCacheForShip(toShip, shipMethod);
     const processOne = async (item, i2) => {
@@ -164872,17 +164874,13 @@ async function startServer() {
     console.log(
       `[Ship Order Bulk] Gom ${toShip.length} \u0111\u01A1n \u2192 ${shopGroups.size} nh\xF3m shop` + (missingShopIdx.length ? ` (+${missingShopIdx.length} thi\u1EBFu shopId)` : "") + `: [${[...shopGroups.keys()].join(", ")}]`
     );
-    for (let k = 0; k < runIndices.length; k++) {
-      const i2 = runIndices[k];
+    await mapWithConcurrency(runIndices, SHIP_ORDER_CHUNK_CONCURRENCY, async (i2) => {
       try {
         await processOne(toShip[i2], i2);
       } catch (error) {
         console.error("L\u1ED7i 1 \u0111\u01A1n (ship batch):", error);
       }
-      if (k < runIndices.length - 1 && SHIP_ORDER_CHUNK_PAUSE_MS > 0) {
-        await sleep(SHIP_ORDER_CHUNK_PAUSE_MS);
-      }
-    }
+    });
     const compactResults = results.filter(Boolean);
     const successCount = compactResults.filter((r2) => r2.success).length;
     console.log(

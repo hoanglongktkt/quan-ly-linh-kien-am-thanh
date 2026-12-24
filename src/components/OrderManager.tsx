@@ -6101,7 +6101,7 @@ export default function OrderManager({
   const CONFIRM_AUTO_PRINT_WAIT_MESSAGE =
     'Đang đợi Shopee tạo mã và gộp file in (lô lớn có thể mất 1–2 phút)...';
   /** Lô lớn cần thêm nhịp để Shopee cập nhật RTS; không tăng timeout toàn luồng. */
-  const confirmAutoPrintBufferMs = (count: number) => count >= 20 ? 5000 : count >= 5 ? 3000 : 1500;
+  const confirmAutoPrintBufferMs = (count: number) => count >= 20 ? 2000 : count >= 5 ? 1000 : 500;
 
   /** Xác nhận xong 100% → nghỉ buffer rồi mới gộp PDF. Không dừng modal để user tự bấm in. */
   const beginConfirmAutoPrint = (orderSns: string[]) => {

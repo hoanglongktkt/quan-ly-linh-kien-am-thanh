@@ -11063,8 +11063,8 @@ const WAYBILL_BATCH_DEADLINE_MS = 120_000;
 const SHIP_ORDER_OPERATION_TIMEOUT_MS = 8_000;
 /** FE gửi tối đa ~5 đơn/request — BE xử lý tuần tự trong 1 process. */
 const SHIP_ORDER_CHUNK_SIZE = 5;
-/** CẤM concurrency — for...of tuần tự để tránh Rate Limit Shopee + Over Process cPanel. */
-const SHIP_ORDER_CHUNK_CONCURRENCY = 1;
+/** Xác nhận song song giới hạn 3 đơn — fetchShopeeLogisticsJson đã tự retry có backoff khi 429/5xx. */
+const SHIP_ORDER_CHUNK_CONCURRENCY = 3;
 /** Nghỉ giữa các đơn trong chunk — tránh Shopee rate-limit. */
 const SHIP_ORDER_CHUNK_PAUSE_MS = 200;
 /** Poll READY trong 1 request chunk in đơn — 1s/lần, lần đầu poll ngay. */
@@ -13035,7 +13035,9 @@ async function batchDownloadShopeeWaybillPdf(
               ? pollStopAt - Date.now()
               : PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS;
             if (remaining <= 0) break;
-            await sleepMs(Math.min(PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS, remaining));
+            // Poll dày ở những nhịp đầu (Shopee thường xong sớm), thưa dần để tránh rate limit.
+            const intervalMs = attempt <= 3 ? 1_000 : attempt <= 8 ? 1_500 : PRINT_WAYBILL_BATCH_POLL_INTERVAL_MS;
+            await sleepMs(Math.min(intervalMs, remaining));
           }
         }
 
@@ -26292,7 +26294,7 @@ async function startServer() {
     let completedCount = 0;
 
     console.log(
-      `[Ship Order Bulk] Bắt đầu xác nhận ${toShip.length} đơn — tuần tự for...of (1 process), pause=${SHIP_ORDER_CHUNK_PAUSE_MS}ms timeout=${SHIP_ORDER_OPERATION_TIMEOUT_MS}ms skipRecover=true.`,
+      `[Ship Order Bulk] Bắt đầu xác nhận ${toShip.length} đơn — song song tối đa ${SHIP_ORDER_CHUNK_CONCURRENCY} đơn, timeout=${SHIP_ORDER_OPERATION_TIMEOUT_MS}ms skipRecover=true.`,
     );
 
     await prewarmShopeeAddressCacheForShip(toShip, shipMethod);
@@ -26454,18 +26456,14 @@ async function startServer() {
         `: [${[...shopGroups.keys()].join(", ")}]`,
     );
 
-    // Tuần tự for...of — CẤM Promise.all / mapWithConcurrency (Rate Limit Shopee + Over Process cPanel).
-    for (let k = 0; k < runIndices.length; k++) {
-      const i = runIndices[k];
+    // Song song giới hạn: lỗi một đơn không dừng cả lô; mỗi worker chỉ ghi vào index riêng của đơn.
+    await mapWithConcurrency(runIndices, SHIP_ORDER_CHUNK_CONCURRENCY, async (i) => {
       try {
         await processOne(toShip[i], i);
       } catch (error) {
         console.error("Lỗi 1 đơn (ship batch):", error);
       }
-      if (k < runIndices.length - 1 && SHIP_ORDER_CHUNK_PAUSE_MS > 0) {
-        await sleep(SHIP_ORDER_CHUNK_PAUSE_MS);
-      }
-    }
+    });
 
     const compactResults = results.filter(Boolean);
     const successCount = compactResults.filter((r) => r.success).length;
