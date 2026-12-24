@@ -6946,6 +6946,22 @@ export default function OrderManager({
     return () => { cancelled = true; };
   }, [activeSubTab]);
 
+  // Server tự xác nhận ở nền nhưng không báo trình duyệt → khi công tắc bật, tải lại danh sách ngầm mỗi 30s
+  // để đơn vừa xác nhận tự chuyển tab (không phải bấm F5).
+  const isShippingLiveRef = useRef(false);
+  isShippingLiveRef.current = isShipping;
+  useEffect(() => {
+    if (autoConfirmEnabled !== true) return;
+    if (activeSubTab !== 'unprocessed' && activeSubTab !== 'processed') return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      if (isShippingLiveRef.current || isListFetchingRef.current || batchPrintInFlightRef.current) return;
+      if (searchQueryRef.current.trim()) return;
+      refetchOrdersPageRef.current({ silent: true });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [autoConfirmEnabled, activeSubTab]);
+
   const toggleAutoConfirm = async (next: boolean) => {
     if (autoConfirmBusy) return;
     if (next && !window.confirm('Bật tự động xác nhận? Từ giờ đơn SPX (gửi kho) và GHN (lấy hàng) sẽ được xác nhận lên Shopee sau 10 phút. Đơn hãng khác vẫn xác nhận tay.')) return;
