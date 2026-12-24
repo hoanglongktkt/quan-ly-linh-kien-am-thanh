@@ -2182,6 +2182,117 @@ export async function saveLogisticsSettingsToStore(config: Record<string, any>):
   await setMeta(LOGISTICS_CONFIG_META_KEY, JSON.stringify(config || {}));
 }
 
+/** Công tắc tự động xác nhận đơn — collection `meta`, _id = auto_confirm_config. Mặc định TẮT. */
+const AUTO_CONFIRM_META_KEY = "auto_confirm_config";
+
+export async function loadAutoConfirmEnabled(): Promise<boolean> {
+  if (!isMongoReady()) return false;
+  ensureModels();
+  const doc = await MetaModel.findById(AUTO_CONFIRM_META_KEY).lean();
+  const raw = doc && typeof doc === "object" ? (doc as { value?: unknown }).value : null;
+  if (typeof raw !== "string" || !raw) return false;
+  try {
+    return JSON.parse(raw)?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveAutoConfirmEnabled(enabled: boolean): Promise<void> {
+  requireMongo();
+  await setMeta(AUTO_CONFIRM_META_KEY, JSON.stringify({ enabled: enabled === true, updatedAt: new Date().toISOString() }));
+}
+
+/** Số lần tự xác nhận tối đa cho 1 đơn; quá số này để người dùng xử lý tay. */
+const AUTO_CONFIRM_MAX_ATTEMPTS = 2;
+
+/**
+ * Đơn READY_TO_SHIP chưa xác nhận, đã nằm yên >= minAgeMs, chưa hết lượt thử và
+ * không đang bị giữ chỗ. Có trần số lượng + projection tối thiểu (không quét cả collection).
+ */
+export async function findAutoConfirmCandidateSns(opts: {
+  minAgeMs: number;
+  retryDelayMs: number;
+  lookbackMs: number;
+  limit: number;
+}): Promise<string[]> {
+  if (!isMongoReady()) return [];
+  requireMongo();
+  const now = Date.now();
+  const docs = await OrderModel.find(
+    {
+      channel: "shopee",
+      shopee_order_status: "READY_TO_SHIP",
+      isPrepared: { $ne: true },
+      last_shopee_update_at: {
+        $gte: new Date(now - opts.lookbackMs),
+        $lte: new Date(now - opts.minAgeMs),
+      },
+      "data.autoConfirm.attempts": { $not: { $gte: AUTO_CONFIRM_MAX_ATTEMPTS } },
+      $and: [
+        {
+          $or: [
+            { "data.autoConfirm.claimedAt": { $exists: false } },
+            { "data.autoConfirm.claimedAt": { $lte: new Date(now - opts.retryDelayMs) } },
+          ],
+        },
+        {
+          // Đơn không thuộc SPX/GHN được đánh dấu bỏ qua; xét lại sau 30 phút (ĐVVC có thể về muộn).
+          $or: [
+            { "data.autoConfirm.skippedAt": { $exists: false } },
+            { "data.autoConfirm.skippedAt": { $lte: new Date(now - 30 * 60_000) } },
+          ],
+        },
+      ],
+    },
+    { orderSn: 1 },
+  )
+    .sort({ last_shopee_update_at: 1 })
+    .limit(Math.max(1, Math.min(100, opts.limit)))
+    .maxTimeMS(10_000)
+    .lean();
+  return docs.map((d: any) => String(d?.orderSn || "").trim()).filter(Boolean);
+}
+
+/**
+ * Giữ chỗ nguyên tử: chỉ 1 tiến trình thắng. Tăng attempts ngay khi giữ chỗ
+ * để lỗi/crash giữa chừng vẫn bị giới hạn số lần thử.
+ */
+export async function claimAutoConfirmOrder(orderSn: string, retryDelayMs: number): Promise<boolean> {
+  requireMongo();
+  const sn = String(orderSn || "").replace(/^shopee-/i, "").trim();
+  if (!sn) return false;
+  const now = Date.now();
+  const res = await OrderModel.updateOne(
+    {
+      orderSn: sn,
+      isPrepared: { $ne: true },
+      shopee_order_status: "READY_TO_SHIP",
+      "data.autoConfirm.attempts": { $not: { $gte: AUTO_CONFIRM_MAX_ATTEMPTS } },
+      $or: [
+        { "data.autoConfirm.claimedAt": { $exists: false } },
+        { "data.autoConfirm.claimedAt": { $lte: new Date(now - retryDelayMs) } },
+      ],
+    },
+    {
+      $set: { "data.autoConfirm.claimedAt": new Date(now) },
+      $inc: { "data.autoConfirm.attempts": 1 },
+    },
+  ).maxTimeMS(8_000);
+  return res.modifiedCount === 1;
+}
+
+/** Ghi lý do thất bại để người dùng thấy đơn nào cần xác nhận tay. */
+export async function markAutoConfirmFailure(orderSn: string, reason: string): Promise<void> {
+  requireMongo();
+  const sn = String(orderSn || "").replace(/^shopee-/i, "").trim();
+  if (!sn) return;
+  await OrderModel.updateOne(
+    { orderSn: sn },
+    { $set: { "data.autoConfirm.lastError": String(reason || "").slice(0, 300) } },
+  ).maxTimeMS(8_000);
+}
+
 /** Ghi đè toàn bộ products chỉ cho thao tác quản trị/migration đã xác nhận. */
 export async function saveProductsToStoreAsync(products: any[]): Promise<void> {
   const list = Array.isArray(products)
@@ -13361,4 +13472,15 @@ export async function seedStoreFromArrays(
 ): Promise<void> {
   await saveProductsToStoreAsync(products);
   await saveChannelListingsToStoreAsync(listings);
+}
+
+/** Đánh dấu đơn không thuộc nhóm tự động (để lượt quét sau không lặp lại ngay). */
+export async function markAutoConfirmSkipped(orderSns: string[]): Promise<void> {
+  requireMongo();
+  const sns = [...new Set((orderSns || []).map((x) => String(x || "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
+  if (!sns.length) return;
+  await OrderModel.updateMany(
+    { orderSn: { $in: sns } },
+    { $set: { "data.autoConfirm.skippedAt": new Date() } },
+  ).maxTimeMS(8_000);
 }

@@ -27,7 +27,7 @@ import {
   enqueueOrderSyncJob,
 } from "./services/webhookJobQueue.js";
 import { enrichOrdersFromCatalog } from "./src/utils/orderItemVariation.ts";
-import { inferShippingCarrierLabel } from "./src/utils/shippingCarrier.ts";
+import { inferShippingCarrierLabel, getShippingCarrierGroup } from "./src/utils/shippingCarrier.ts";
 import {
   normalizePrintOrderSn,
   sortSnsByGroupPicking,
@@ -519,6 +519,12 @@ import {
   bulkUpsertOrdersToStore,
   isValidTrackingNo,
   bulkUpdateShippedOrdersBySn,
+  loadAutoConfirmEnabled,
+  saveAutoConfirmEnabled,
+  findAutoConfirmCandidateSns,
+  claimAutoConfirmOrder,
+  markAutoConfirmFailure,
+  markAutoConfirmSkipped,
   bulkUpdateTrackingBySn,
   markOrdersHasPdfRows,
   markOrderHandedOverInStore,
@@ -27883,6 +27889,156 @@ async function startServer() {
 
   // Sync Service / cron / webhook → cùng hàng đợi PDF ngầm.
   registerLabelPdfDownloader(firePrepareShippingLabelsForOrders);
+
+  // ===== TỰ ĐỘNG XÁC NHẬN ĐƠN (SPX → dropoff, GHN → pickup) =====
+  // Công tắc lưu ở Mongo (meta.auto_confirm_config), mặc định TẮT. Tắt khẩn cấp: AUTO_CONFIRM_CRON=0.
+  const AUTO_CONFIRM_TICK_MS = 60_000;
+  const AUTO_CONFIRM_MIN_AGE_MS = 10 * 60_000; // đơn nằm READY_TO_SHIP đủ 10 phút mới xác nhận
+  const AUTO_CONFIRM_RETRY_DELAY_MS = 5 * 60_000;
+  const AUTO_CONFIRM_LOOKBACK_MS = 3 * 24 * 60 * 60_000;
+  const AUTO_CONFIRM_BATCH_LIMIT = 30;
+  let autoConfirmRunning = false;
+
+  async function runAutoConfirmTick(): Promise<void> {
+    if (autoConfirmRunning) return;
+    if (isLogisticsBusy()) return; // user đang xác nhận/in tay → nhường slot Shopee
+    autoConfirmRunning = true;
+    const t0 = Date.now();
+    beginLogisticsWork("auto-confirm");
+    try {
+      if (!(await loadAutoConfirmEnabled())) return;
+      const sns = await findAutoConfirmCandidateSns({
+        minAgeMs: AUTO_CONFIRM_MIN_AGE_MS,
+        retryDelayMs: AUTO_CONFIRM_RETRY_DELAY_MS,
+        lookbackMs: AUTO_CONFIRM_LOOKBACK_MS,
+        limit: AUTO_CONFIRM_BATCH_LIMIT,
+      });
+      if (!sns.length) return;
+
+      const orders = await loadOrdersForShipScoped(sns.map((sn) => `shopee-${sn}`), sns);
+      const dropoffOrders: any[] = [];
+      const pickupOrders: any[] = [];
+      const skipSns: string[] = [];
+      for (const order of orders) {
+        const sn = String(order?.orderSn || "").replace(/^shopee-/i, "").trim();
+        if (!sn || order?.channel !== "shopee" || order?.isPrepared === true) continue;
+        const group = getShippingCarrierGroup(order);
+        if (group === "spx") dropoffOrders.push(order);
+        else if (group === "ghn") pickupOrders.push(order);
+        else skipSns.push(sn); // hãng khác / hỏa tốc → để xác nhận tay
+      }
+      if (skipSns.length) await markAutoConfirmSkipped(skipSns).catch(() => {});
+
+      const jobs: Array<{ order: any; method: ShipMethod }> = [
+        ...dropoffOrders.map((order) => ({ order, method: "dropoff" as ShipMethod })),
+        ...pickupOrders.map((order) => ({ order, method: "pickup" as ShipMethod })),
+      ];
+      const confirmedRows: any[] = [];
+      const confirmedByMethod = new Map<ShipMethod, any[]>();
+      let failed = 0;
+
+      await mapWithConcurrency(jobs, 3, async ({ order, method }) => {
+        const sn = String(order.orderSn || "").replace(/^shopee-/i, "").trim();
+        try {
+          // Giữ chỗ nguyên tử: webhook/cron/thao tác tay không xử lý trùng cùng một đơn.
+          if (!(await claimAutoConfirmOrder(sn, AUTO_CONFIRM_RETRY_DELAY_MS))) return;
+          const resolvedShopId = resolveOrderShopId(order);
+          if (resolvedShopId && !order.shopId) order.shopId = resolvedShopId;
+          let result: Awaited<ReturnType<typeof arrangeShipment>>;
+          try {
+            result = await withOperationTimeout(
+              (signal) => arrangeShipment(order, method, signal, { skipRecover: true }),
+              SHIP_ORDER_OPERATION_TIMEOUT_MS,
+              `Auto confirm ${sn}`,
+            );
+          } catch (err: any) {
+            result = {
+              success: false,
+              error: /timeout/i.test(String(err?.message || "")) ? "timeout" : "internal_server_error",
+              message: String(err?.message || err),
+            };
+          }
+          if (!(result.success || isAlreadyShippedError(result))) {
+            failed += 1;
+            await markAutoConfirmFailure(sn, `${result.error || "failed"}: ${result.message || ""}`).catch(() => {});
+            console.warn(`[AutoConfirm] FAIL ${sn} method=${method} error=${result.error || ""}`);
+            return;
+          }
+          const row = {
+            ...order,
+            isPrepared: true,
+            status: "processed",
+            is_pending_shopee_check: false,
+            fulfillment_type: method,
+            ship_method: method,
+            shopee_order_status: "PROCESSED",
+            shopId: order.shopId || result.shopId || resolvedShopId,
+          };
+          confirmedRows.push(row);
+          const bucket = confirmedByMethod.get(method) || [];
+          bucket.push(row);
+          confirmedByMethod.set(method, bucket);
+        } catch (err: any) {
+          failed += 1;
+          console.warn(`[AutoConfirm] error ${sn}:`, err?.message || err);
+        }
+      });
+
+      for (const [method, rows] of confirmedByMethod) {
+        await persistConfirmedShipOrdersToMongo(rows, method);
+      }
+      if (confirmedRows.length > 0) {
+        // PDF lưu sẵn kho nội bộ; KHÔNG đánh dấu đã in.
+        fireCreateShippingDocumentsForOrders(
+          confirmedRows.map((o: any) => ({
+            order: o,
+            shopId: String(o.shopId || ""),
+            orderSn: String(o.orderSn || "").replace(/^shopee-/i, "").trim(),
+          })),
+        );
+        for (const [method, rows] of confirmedByMethod) {
+          void syncConfirmedOrdersFromShopee(rows, method).catch((err: any) => {
+            console.warn("[AutoConfirm] sync sau xác nhận:", err?.message || err);
+          });
+        }
+      }
+      console.warn(
+        `[TIMING][AutoConfirm] candidates=${sns.length} skipped=${skipSns.length} confirmed=${confirmedRows.length} failed=${failed} total=${Date.now() - t0}ms`,
+      );
+    } catch (err: any) {
+      console.warn("[AutoConfirm] tick lỗi:", err?.message || err);
+    } finally {
+      endLogisticsWork("auto-confirm");
+      autoConfirmRunning = false;
+    }
+  }
+
+  if (String(process.env.AUTO_CONFIRM_CRON || "1").trim() !== "0") {
+    const autoConfirmTimer = setInterval(() => {
+      void runAutoConfirmTick();
+    }, AUTO_CONFIRM_TICK_MS);
+    autoConfirmTimer.unref?.();
+  }
+
+  app.get("/api/auto-confirm-orders", authMiddleware, async (_req: any, res: any) => {
+    try {
+      return res.json({ success: true, enabled: await loadAutoConfirmEnabled() });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: String(err?.message || err) });
+    }
+  });
+  app.post("/api/auto-confirm-orders", authMiddleware, async (req: any, res: any) => {
+    try {
+      if (typeof req.body?.enabled !== "boolean") {
+        return res.status(400).json({ success: false, message: "Thiếu enabled (true/false)." });
+      }
+      await saveAutoConfirmEnabled(req.body.enabled);
+      console.warn(`[AutoConfirm] công tắc = ${req.body.enabled ? "BẬT" : "TẮT"}`);
+      return res.json({ success: true, enabled: req.body.enabled });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: String(err?.message || err) });
+    }
+  });
 
   /**
    * Background ship job — chỉ xác nhận (ship_order), không ghép PDF.

@@ -4702,6 +4702,9 @@ export default function OrderManager({
   const [selectedSort] = useState<'newest' | 'oldest' | 'highest_value'>('newest');
   /** Ưu tiên + gom nhóm đơn 1 SP (tab Chờ lấy hàng chưa xử lý) — server sort xuyên trang. */
   const [smartPickSort, setSmartPickSort] = useState(false);
+  /** Công tắc tự động xác nhận đơn SPX (gửi kho) / GHN (lấy hàng) — lưu ở server, mặc định tắt. */
+  const [autoConfirmEnabled, setAutoConfirmEnabled] = useState<boolean | null>(null);
+  const [autoConfirmBusy, setAutoConfirmBusy] = useState(false);
   smartPickSortRef.current = smartPickSort;
 
   /** Bật/tắt gom nhóm → server sort lại từ trang 1 (gom nhóm phải xuyên trang, không chỉ trang hiện tại). */
@@ -6925,6 +6928,42 @@ export default function OrderManager({
     } finally {
       setIsShipping(false);
       setPrintingOrderId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab !== 'unprocessed') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch('/api/auto-confirm-orders', { headers: authHeaders() });
+        const data = await readResponseJson<any>(response);
+        if (!cancelled && response.ok && typeof data.enabled === 'boolean') setAutoConfirmEnabled(data.enabled);
+      } catch {
+        /* giữ null: công tắc bị khóa, không đoán trạng thái */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeSubTab]);
+
+  const toggleAutoConfirm = async (next: boolean) => {
+    if (autoConfirmBusy) return;
+    if (next && !window.confirm('Bật tự động xác nhận? Từ giờ đơn SPX (gửi kho) và GHN (lấy hàng) sẽ được xác nhận lên Shopee sau 10 phút. Đơn hãng khác vẫn xác nhận tay.')) return;
+    setAutoConfirmBusy(true);
+    try {
+      const response = await fetch('/api/auto-confirm-orders', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: next }),
+      });
+      const data = await readResponseJson<any>(response);
+      if (!response.ok || data.enabled !== next) throw new Error(data.message || `HTTP ${response.status}`);
+      setAutoConfirmEnabled(next);
+      showToast(next ? 'Đã bật tự động xác nhận đơn.' : 'Đã tắt tự động xác nhận đơn.');
+    } catch (err) {
+      showToast(`Không đổi được công tắc: ${err instanceof Error ? err.message : 'lỗi không xác định'}`);
+    } finally {
+      setAutoConfirmBusy(false);
     }
   };
 
@@ -10363,6 +10402,20 @@ export default function OrderManager({
             />
           </div>
         </div>
+        {activeSubTab === 'unprocessed' && (
+          <label className="mt-3 flex items-center gap-2.5 select-none w-fit max-w-full" style={{ cursor: autoConfirmEnabled === null || autoConfirmBusy ? 'wait' : 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={autoConfirmEnabled === true}
+              disabled={autoConfirmEnabled === null || autoConfirmBusy}
+              onChange={(e) => { void toggleAutoConfirm(e.target.checked); }}
+              className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+            />
+            <span className="text-xs font-semibold text-slate-700 leading-snug">
+              Tự động xác nhận đơn SPX (gửi kho) và GHN (lấy hàng) sau 10 phút
+            </span>
+          </label>
+        )}
         {activeSubTab === 'unprocessed' && (
           <label className="mt-3 flex items-center gap-2.5 cursor-pointer select-none w-fit max-w-full">
             <input

@@ -88083,6 +88083,90 @@ async function saveLogisticsSettingsToStore(config) {
   requireMongo();
   await setMeta(LOGISTICS_CONFIG_META_KEY, JSON.stringify(config || {}));
 }
+var AUTO_CONFIRM_META_KEY = "auto_confirm_config";
+async function loadAutoConfirmEnabled() {
+  if (!isMongoReady()) return false;
+  ensureModels();
+  const doc = await MetaModel.findById(AUTO_CONFIRM_META_KEY).lean();
+  const raw = doc && typeof doc === "object" ? doc.value : null;
+  if (typeof raw !== "string" || !raw) return false;
+  try {
+    return JSON.parse(raw)?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+async function saveAutoConfirmEnabled(enabled2) {
+  requireMongo();
+  await setMeta(AUTO_CONFIRM_META_KEY, JSON.stringify({ enabled: enabled2 === true, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
+}
+var AUTO_CONFIRM_MAX_ATTEMPTS = 2;
+async function findAutoConfirmCandidateSns(opts) {
+  if (!isMongoReady()) return [];
+  requireMongo();
+  const now = Date.now();
+  const docs = await OrderModel.find(
+    {
+      channel: "shopee",
+      shopee_order_status: "READY_TO_SHIP",
+      isPrepared: { $ne: true },
+      last_shopee_update_at: {
+        $gte: new Date(now - opts.lookbackMs),
+        $lte: new Date(now - opts.minAgeMs)
+      },
+      "data.autoConfirm.attempts": { $not: { $gte: AUTO_CONFIRM_MAX_ATTEMPTS } },
+      $and: [
+        {
+          $or: [
+            { "data.autoConfirm.claimedAt": { $exists: false } },
+            { "data.autoConfirm.claimedAt": { $lte: new Date(now - opts.retryDelayMs) } }
+          ]
+        },
+        {
+          // Đơn không thuộc SPX/GHN được đánh dấu bỏ qua; xét lại sau 30 phút (ĐVVC có thể về muộn).
+          $or: [
+            { "data.autoConfirm.skippedAt": { $exists: false } },
+            { "data.autoConfirm.skippedAt": { $lte: new Date(now - 30 * 6e4) } }
+          ]
+        }
+      ]
+    },
+    { orderSn: 1 }
+  ).sort({ last_shopee_update_at: 1 }).limit(Math.max(1, Math.min(100, opts.limit))).maxTimeMS(1e4).lean();
+  return docs.map((d) => String(d?.orderSn || "").trim()).filter(Boolean);
+}
+async function claimAutoConfirmOrder(orderSn, retryDelayMs) {
+  requireMongo();
+  const sn = String(orderSn || "").replace(/^shopee-/i, "").trim();
+  if (!sn) return false;
+  const now = Date.now();
+  const res = await OrderModel.updateOne(
+    {
+      orderSn: sn,
+      isPrepared: { $ne: true },
+      shopee_order_status: "READY_TO_SHIP",
+      "data.autoConfirm.attempts": { $not: { $gte: AUTO_CONFIRM_MAX_ATTEMPTS } },
+      $or: [
+        { "data.autoConfirm.claimedAt": { $exists: false } },
+        { "data.autoConfirm.claimedAt": { $lte: new Date(now - retryDelayMs) } }
+      ]
+    },
+    {
+      $set: { "data.autoConfirm.claimedAt": new Date(now) },
+      $inc: { "data.autoConfirm.attempts": 1 }
+    }
+  ).maxTimeMS(8e3);
+  return res.modifiedCount === 1;
+}
+async function markAutoConfirmFailure(orderSn, reason) {
+  requireMongo();
+  const sn = String(orderSn || "").replace(/^shopee-/i, "").trim();
+  if (!sn) return;
+  await OrderModel.updateOne(
+    { orderSn: sn },
+    { $set: { "data.autoConfirm.lastError": String(reason || "").slice(0, 300) } }
+  ).maxTimeMS(8e3);
+}
 async function saveProductsToStoreAsync(products) {
   const list = Array.isArray(products) ? products.filter((p) => p != null && typeof p === "object") : [];
   if (isProductsDiskMode()) {
@@ -96263,6 +96347,15 @@ async function flushDbWrites() {
 async function seedStoreFromArrays(products, listings) {
   await saveProductsToStoreAsync(products);
   await saveChannelListingsToStoreAsync(listings);
+}
+async function markAutoConfirmSkipped(orderSns) {
+  requireMongo();
+  const sns = [...new Set((orderSns || []).map((x2) => String(x2 || "").replace(/^shopee-/i, "").trim()).filter(Boolean))];
+  if (!sns.length) return;
+  await OrderModel.updateMany(
+    { orderSn: { $in: sns } },
+    { $set: { "data.autoConfirm.skippedAt": /* @__PURE__ */ new Date() } }
+  ).maxTimeMS(8e3);
 }
 
 // controllers/scanController.js
@@ -166049,6 +166142,146 @@ async function startServer() {
     }
   }
   registerLabelPdfDownloader(firePrepareShippingLabelsForOrders);
+  const AUTO_CONFIRM_TICK_MS = 6e4;
+  const AUTO_CONFIRM_MIN_AGE_MS = 10 * 6e4;
+  const AUTO_CONFIRM_RETRY_DELAY_MS = 5 * 6e4;
+  const AUTO_CONFIRM_LOOKBACK_MS = 3 * 24 * 60 * 6e4;
+  const AUTO_CONFIRM_BATCH_LIMIT = 30;
+  let autoConfirmRunning = false;
+  async function runAutoConfirmTick() {
+    if (autoConfirmRunning) return;
+    if (isLogisticsBusy()) return;
+    autoConfirmRunning = true;
+    const t0 = Date.now();
+    beginLogisticsWork("auto-confirm");
+    try {
+      if (!await loadAutoConfirmEnabled()) return;
+      const sns = await findAutoConfirmCandidateSns({
+        minAgeMs: AUTO_CONFIRM_MIN_AGE_MS,
+        retryDelayMs: AUTO_CONFIRM_RETRY_DELAY_MS,
+        lookbackMs: AUTO_CONFIRM_LOOKBACK_MS,
+        limit: AUTO_CONFIRM_BATCH_LIMIT
+      });
+      if (!sns.length) return;
+      const orders = await loadOrdersForShipScoped(sns.map((sn) => `shopee-${sn}`), sns);
+      const dropoffOrders = [];
+      const pickupOrders = [];
+      const skipSns = [];
+      for (const order of orders) {
+        const sn = String(order?.orderSn || "").replace(/^shopee-/i, "").trim();
+        if (!sn || order?.channel !== "shopee" || order?.isPrepared === true) continue;
+        const group = getShippingCarrierGroup(order);
+        if (group === "spx") dropoffOrders.push(order);
+        else if (group === "ghn") pickupOrders.push(order);
+        else skipSns.push(sn);
+      }
+      if (skipSns.length) await markAutoConfirmSkipped(skipSns).catch(() => {
+      });
+      const jobs = [
+        ...dropoffOrders.map((order) => ({ order, method: "dropoff" })),
+        ...pickupOrders.map((order) => ({ order, method: "pickup" }))
+      ];
+      const confirmedRows = [];
+      const confirmedByMethod = /* @__PURE__ */ new Map();
+      let failed = 0;
+      await mapWithConcurrency(jobs, 3, async ({ order, method }) => {
+        const sn = String(order.orderSn || "").replace(/^shopee-/i, "").trim();
+        try {
+          if (!await claimAutoConfirmOrder(sn, AUTO_CONFIRM_RETRY_DELAY_MS)) return;
+          const resolvedShopId = resolveOrderShopId(order);
+          if (resolvedShopId && !order.shopId) order.shopId = resolvedShopId;
+          let result;
+          try {
+            result = await withOperationTimeout(
+              (signal) => arrangeShipment(order, method, signal, { skipRecover: true }),
+              SHIP_ORDER_OPERATION_TIMEOUT_MS,
+              `Auto confirm ${sn}`
+            );
+          } catch (err) {
+            result = {
+              success: false,
+              error: /timeout/i.test(String(err?.message || "")) ? "timeout" : "internal_server_error",
+              message: String(err?.message || err)
+            };
+          }
+          if (!(result.success || isAlreadyShippedError(result))) {
+            failed += 1;
+            await markAutoConfirmFailure(sn, `${result.error || "failed"}: ${result.message || ""}`).catch(() => {
+            });
+            console.warn(`[AutoConfirm] FAIL ${sn} method=${method} error=${result.error || ""}`);
+            return;
+          }
+          const row = {
+            ...order,
+            isPrepared: true,
+            status: "processed",
+            is_pending_shopee_check: false,
+            fulfillment_type: method,
+            ship_method: method,
+            shopee_order_status: "PROCESSED",
+            shopId: order.shopId || result.shopId || resolvedShopId
+          };
+          confirmedRows.push(row);
+          const bucket = confirmedByMethod.get(method) || [];
+          bucket.push(row);
+          confirmedByMethod.set(method, bucket);
+        } catch (err) {
+          failed += 1;
+          console.warn(`[AutoConfirm] error ${sn}:`, err?.message || err);
+        }
+      });
+      for (const [method, rows] of confirmedByMethod) {
+        await persistConfirmedShipOrdersToMongo(rows, method);
+      }
+      if (confirmedRows.length > 0) {
+        fireCreateShippingDocumentsForOrders(
+          confirmedRows.map((o) => ({
+            order: o,
+            shopId: String(o.shopId || ""),
+            orderSn: String(o.orderSn || "").replace(/^shopee-/i, "").trim()
+          }))
+        );
+        for (const [method, rows] of confirmedByMethod) {
+          void syncConfirmedOrdersFromShopee(rows, method).catch((err) => {
+            console.warn("[AutoConfirm] sync sau x\xE1c nh\u1EADn:", err?.message || err);
+          });
+        }
+      }
+      console.warn(
+        `[TIMING][AutoConfirm] candidates=${sns.length} skipped=${skipSns.length} confirmed=${confirmedRows.length} failed=${failed} total=${Date.now() - t0}ms`
+      );
+    } catch (err) {
+      console.warn("[AutoConfirm] tick l\u1ED7i:", err?.message || err);
+    } finally {
+      endLogisticsWork("auto-confirm");
+      autoConfirmRunning = false;
+    }
+  }
+  if (String(process.env.AUTO_CONFIRM_CRON || "1").trim() !== "0") {
+    const autoConfirmTimer = setInterval(() => {
+      void runAutoConfirmTick();
+    }, AUTO_CONFIRM_TICK_MS);
+    autoConfirmTimer.unref?.();
+  }
+  app.get("/api/auto-confirm-orders", authMiddleware, async (_req, res) => {
+    try {
+      return res.json({ success: true, enabled: await loadAutoConfirmEnabled() });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: String(err?.message || err) });
+    }
+  });
+  app.post("/api/auto-confirm-orders", authMiddleware, async (req, res) => {
+    try {
+      if (typeof req.body?.enabled !== "boolean") {
+        return res.status(400).json({ success: false, message: "Thi\u1EBFu enabled (true/false)." });
+      }
+      await saveAutoConfirmEnabled(req.body.enabled);
+      console.warn(`[AutoConfirm] c\xF4ng t\u1EAFc = ${req.body.enabled ? "B\u1EACT" : "T\u1EAET"}`);
+      return res.json({ success: true, enabled: req.body.enabled });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: String(err?.message || err) });
+    }
+  });
   async function executeShipOrderBackgroundJob(jobId, shipMethod, idList, snList) {
     pruneOldShipOrderJobs();
     const job = shipOrderJobs.get(jobId);
