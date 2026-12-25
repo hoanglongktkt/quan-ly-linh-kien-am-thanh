@@ -9776,7 +9776,11 @@ export default function OrderManager({
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => selectOrdersSubTab('cancel_returns', 'cancelled')}
+                onClick={() => {
+                  // Xóa ô tìm kiếm cũ để danh sách đơn hủy hiện ngay, không phải tự gõ mã đơn
+                  setSearchQuery('');
+                  selectOrdersSubTab('cancel_returns', 'cancelled');
+                }}
                 className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-100"
               >
                 Kiểm tra ngay
