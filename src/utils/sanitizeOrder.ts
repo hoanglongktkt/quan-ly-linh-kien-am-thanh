@@ -375,6 +375,7 @@ export function sanitizeOrder(raw: Partial<Order> & Record<string, unknown>): Or
       : undefined,
     is_pending_shopee_check: Boolean(raw.is_pending_shopee_check),
     isPrepared: Boolean(raw.isPrepared),
+    autoConfirm: (raw as any).autoConfirm && typeof (raw as any).autoConfirm === 'object' ? (raw as any).autoConfirm : undefined,
     isPrinted: isTruthyFlag(raw.isPrinted),
     hasPdf: Boolean(
       raw.hasPdf ??
