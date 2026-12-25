@@ -7888,9 +7888,13 @@ export default function OrderManager({
   ]);
 
   const filteredOrders = useMemo(() => {
-    if (!(smartPickSort && activeSubTab === 'unprocessed')) return filteredOrdersBase;
+    // Tab Đã xử lý + nhãn "Tự động xác nhận chờ in": sắp xếp gom nhóm trên danh sách đang hiển thị,
+    // để "In đơn đã chọn" in đúng thứ tự này (server không sort gom nhóm cho tab này).
+    const smartPickActive =
+      smartPickSort && (activeSubTab === 'unprocessed' || (activeSubTab === 'processed' && autoConfirmChip));
+    if (!smartPickActive) return filteredOrdersBase;
     return [...filteredOrdersBase].sort(compareSmartPickOrders);
-  }, [filteredOrdersBase, smartPickSort, activeSubTab]);
+  }, [filteredOrdersBase, smartPickSort, activeSubTab, autoConfirmChip]);
 
   /**
    * Màng lọc cuối — không render đơn lệch sub-tab Hủy/Hoàn dù state bị race.
@@ -10436,7 +10440,10 @@ export default function OrderManager({
         {activeSubTab === 'processed' && (
           <button
             type="button"
-            onClick={() => setAutoConfirmChip((v) => !v)}
+            onClick={() => {
+              if (!autoConfirmChip) setSmartPickSort(true);
+              setAutoConfirmChip((v) => !v);
+            }}
             className={`mt-3 text-xs font-bold px-3 py-1.5 rounded-full border transition-all cursor-pointer w-fit ${
               autoConfirmChip
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
@@ -10460,7 +10467,7 @@ export default function OrderManager({
             </span>
           </label>
         )}
-        {activeSubTab === 'unprocessed' && (
+        {(activeSubTab === 'unprocessed' || (activeSubTab === 'processed' && autoConfirmChip)) && (
           <label className="mt-3 flex items-center gap-2.5 cursor-pointer select-none w-fit max-w-full">
             <input
               type="checkbox"
