@@ -33,6 +33,8 @@ jobs:
           mkdir -p deploy/tmp
           cp -r dist deploy/dist
           cp server.cjs deploy/server.cjs
+          cp package.json deploy/package.json
+          cp package-lock.json deploy/package-lock.json
           # Passenger tự khởi động lại khi restart.txt đổi; nội dung đổi mỗi lần để chắc chắn được upload
           date -u +%s > deploy/tmp/restart.txt
 
