@@ -166153,7 +166153,7 @@ async function startServer() {
   }
   registerLabelPdfDownloader(firePrepareShippingLabelsForOrders);
   const AUTO_CONFIRM_TICK_MS = 6e4;
-  const AUTO_CONFIRM_MIN_AGE_MS = 10 * 6e4;
+  const AUTO_CONFIRM_MIN_AGE_MS = 5 * 6e4;
   const AUTO_CONFIRM_RETRY_DELAY_MS = 5 * 6e4;
   const AUTO_CONFIRM_LOOKBACK_MS = 3 * 24 * 60 * 6e4;
   const AUTO_CONFIRM_BATCH_LIMIT = 30;

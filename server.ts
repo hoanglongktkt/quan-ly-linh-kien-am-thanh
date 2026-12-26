@@ -27894,7 +27894,7 @@ async function startServer() {
   // ===== TỰ ĐỘNG XÁC NHẬN ĐƠN (SPX → dropoff, GHN → pickup) =====
   // Công tắc lưu ở Mongo (meta.auto_confirm_config), mặc định TẮT. Tắt khẩn cấp: AUTO_CONFIRM_CRON=0.
   const AUTO_CONFIRM_TICK_MS = 60_000;
-  const AUTO_CONFIRM_MIN_AGE_MS = 10 * 60_000; // đơn nằm READY_TO_SHIP đủ 10 phút mới xác nhận
+  const AUTO_CONFIRM_MIN_AGE_MS = 5 * 60_000; // đơn nằm READY_TO_SHIP đủ 5 phút mới xác nhận
   const AUTO_CONFIRM_RETRY_DELAY_MS = 5 * 60_000;
   const AUTO_CONFIRM_LOOKBACK_MS = 3 * 24 * 60 * 60_000;
   const AUTO_CONFIRM_BATCH_LIMIT = 30;

@@ -6967,7 +6967,7 @@ export default function OrderManager({
 
   const toggleAutoConfirm = async (next: boolean) => {
     if (autoConfirmBusy) return;
-    if (next && !window.confirm('Bật tự động xác nhận? Từ giờ đơn SPX (gửi kho) và GHN (lấy hàng) sẽ được xác nhận lên Shopee sau 10 phút. Đơn hãng khác vẫn xác nhận tay.')) return;
+    if (next && !window.confirm('Bật tự động xác nhận? Từ giờ đơn SPX (gửi kho) và GHN (lấy hàng) sẽ được xác nhận lên Shopee sau 5 phút. Đơn hãng khác vẫn xác nhận tay.')) return;
     setAutoConfirmBusy(true);
     try {
       const response = await fetch('/api/auto-confirm-orders', {
@@ -10467,7 +10467,7 @@ export default function OrderManager({
               className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
             />
             <span className="text-xs font-semibold text-slate-700 leading-snug">
-              Tự động xác nhận đơn SPX (gửi kho) và GHN (lấy hàng) sau 10 phút
+              Tự động xác nhận đơn SPX (gửi kho) và GHN (lấy hàng) sau 5 phút
             </span>
           </label>
         )}
