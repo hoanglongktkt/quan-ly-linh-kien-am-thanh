@@ -206,12 +206,48 @@ function QuickOrderLookupScanner({ onClose, onRead }: { onClose: () => void; onR
   );
 }
 
-export function MobileOrderTabs<T extends string>({ tabs: _tabs, active: _active, onSelect: _onSelect }: {
-  tabs: readonly { id: T; label: string; count: number }[];
+export type MobileOrderTabTone = 'amber' | 'rose' | 'blue' | 'violet' | 'indigo';
+
+const mobileTabBadgeTone: Record<MobileOrderTabTone, string> = {
+  amber: 'bg-amber-100 text-amber-700',
+  rose: 'bg-rose-100 text-rose-700',
+  blue: 'bg-blue-100 text-blue-700',
+  violet: 'bg-violet-100 text-violet-700',
+  indigo: 'bg-indigo-100 text-indigo-700',
+};
+
+/** Thanh tab dạng viên thuốc, vuốt ngang; tab đang chọn tự cuộn vào giữa. */
+export function MobileOrderTabs<T extends string>({ tabs, active, onSelect }: {
+  tabs: readonly { id: T; label: string; count: number | string; tone?: MobileOrderTabTone }[];
   active: T;
   onSelect: (id: T) => void;
 }) {
-  return null;
+  const activeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [active]);
+
+  return (
+    <div role="tablist" aria-label="Nhóm đơn hàng" className="flex snap-x snap-proximity gap-1.5 overflow-x-auto pb-2.5 pt-2 scrollbar-hide">
+      {tabs.map((tab) => {
+        const selected = tab.id === active;
+        return (
+          <button
+            key={tab.id}
+            ref={selected ? activeRef : undefined}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onSelect(tab.id)}
+            className={`flex shrink-0 snap-center items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-bold uppercase ${selected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 active:bg-slate-200'}`}
+          >
+            <span>{tab.label}</span>
+            <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums ${selected ? 'bg-amber-200 text-amber-900' : mobileTabBadgeTone[tab.tone ?? 'violet']}`}>{tab.count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export function MobileActiveOrderTab({ label }: { label: string }) {

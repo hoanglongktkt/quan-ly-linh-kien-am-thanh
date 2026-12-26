@@ -170,7 +170,7 @@ import {
   OrderItemImportPriceInline,
 } from './OrderListRows';
 import OrderDateFilter from './OrderDateFilter';
-import { MobileOrdersOverview, MobileOrderTabs, MobileActiveOrderTab, MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
+import { MobileOrdersOverview, MobileOrderTabs,MobileQuickOrderButton, MobileQuickOrderShortcuts } from './MobileOrdersToolbar';
 import {
   classifyShopeeCancelReturnKind,
   isReturningCancelOrder,
@@ -695,17 +695,6 @@ type OrderTab =
   | 'create_external';
 
 export type OrdersSubTabId = OrderTab;
-
-const MOBILE_ORDER_TABS: readonly { id: OrderTab; label: string }[] = [
-  { id: 'all', label: 'Tất cả' },
-  { id: 'unprocessed', label: 'Chưa xử lý' },
-  { id: 'processed', label: 'Chờ lấy hàng' },
-  { id: 'shipping', label: 'Đang giao' },
-  { id: 'pending_confirm', label: 'Chờ xác nhận' },
-  { id: 'handed_over_carrier', label: 'Đã giao ĐVVC' },
-  { id: 'order_products', label: 'SẢN PHẨM TRONG ĐƠN' },
-  { id: 'web_orders', label: 'Đơn trên web' },
-];
 
 type CancelReturnTab = 'all' | 'returning' | 'refund_return' | 'cancelled' | 'failed_delivery';
 
@@ -9692,9 +9681,35 @@ export default function OrderManager({
       {isMobileViewport && (
         <>
           <MobileOrdersOverview onOpenOrder={onOpenPickingOrder} refreshKey={getCount('all')} />
-          <MobileActiveOrderTab
-            label={MOBILE_ORDER_TABS.find((tab) => tab.id === (activeSubTab === 'pending_verification' ? 'pending_confirm' : activeSubTab))?.label || 'ĐƠN HÀNG'}
-          />
+          <div className="sticky top-16 z-20 -mx-2 border-b border-slate-200 bg-white px-3 pt-2 shadow-sm">
+            <div className="flex items-center gap-2">
+              <OrderShopFilterDropdown
+                value={shopFilterValue}
+                options={shopFilterOptions}
+                onChange={handleShopFilterChange}
+                className="min-w-0 flex-1"
+              />
+              <button type="button" onClick={handleQuickSyncOrders} disabled={isSyncing || ordersLoading} aria-label="Đồng bộ nhanh 3h" className="grid size-10 shrink-0 place-items-center rounded-xl border border-amber-200 bg-amber-50 text-amber-700 disabled:opacity-50">
+                <RefreshCw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              </button>
+              <button type="button" onClick={handleRefreshOrders} disabled={isSyncing || ordersLoading} aria-label="Cập nhật đơn hàng" className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-700 disabled:opacity-50">
+                <RefreshCw className={`size-4 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              </button>
+            </div>
+            <MobileOrderTabs
+              active={activeSubTab === 'pending_verification' ? 'pending_confirm' : activeSubTab}
+              onSelect={selectMobileTab}
+              tabs={[
+                { id: 'all', label: 'Tất cả đơn hàng', count: getCount('all') },
+                { id: 'pending_confirm', label: 'Chờ xác nhận', count: getCount('pending_confirm'), tone: 'amber' },
+                { id: 'unprocessed', label: 'Đơn chưa xử lý', count: getCount('unprocessed'), tone: 'rose' },
+                { id: 'processed', label: 'Chờ lấy hàng (đã xử lý)', count: getCount('processed'), tone: 'blue' },
+                { id: 'handed_over_carrier', label: 'Đã giao cho ĐVVC', count: getCount('handed_over_carrier'), tone: 'violet' },
+                { id: 'shipping', label: 'Đang giao', count: getCount('shipping'), tone: 'indigo' },
+                { id: 'order_products', label: 'Sản phẩm trong đơn', count: getCount('order_products'), tone: 'violet' },
+              ]}
+            />
+          </div>
           <MobileQuickOrderShortcuts
             onProducts={() => selectMobileTab('order_products')}
             onUnprocessed={() => selectMobileTab('unprocessed')}
