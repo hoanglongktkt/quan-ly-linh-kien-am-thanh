@@ -12,10 +12,6 @@ concurrency:
   group: deploy-cpanel
   cancel-in-progress: false
 
-env:
-  # Thư mục Application root trong Setup Node.js App
-  APP_DIR: /home/yrkrhmtl/quanly.linhkienamthanh.net
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -30,40 +26,23 @@ jobs:
         env:
           VITE_BUILD_ID: ${{ github.run_number }}-${{ github.sha }}
 
-      - name: Nạp SSH key (có passphrase)
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_PASSPHRASE: ${{ secrets.SSH_PASSPHRASE }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
+      # Chỉ đưa đúng những thứ cần deploy vào thư mục tạm; không có .env, data/, storage/
+      - name: Gom file deploy
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          KEY_FILE="$RUNNER_TEMP/deploy_key"
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$KEY_FILE"
-          chmod 600 "$KEY_FILE"
-          ASKPASS="$RUNNER_TEMP/askpass.sh"
-          printf '#!/bin/sh\necho "$SSH_PASSPHRASE"\n' > "$ASKPASS"
-          chmod 700 "$ASKPASS"
-          eval "$(ssh-agent -s)"
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          DISPLAY=:0 SSH_ASKPASS="$ASKPASS" SSH_ASKPASS_REQUIRE=force ssh-add "$KEY_FILE"
-          rm -f "$KEY_FILE" "$ASKPASS"
-          ssh-keyscan -p "${SSH_PORT:-22}" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          mkdir -p deploy/tmp
+          cp -r dist deploy/dist
+          cp server.cjs deploy/server.cjs
+          # Passenger tự khởi động lại khi restart.txt đổi; nội dung đổi mỗi lần để chắc chắn được upload
+          date -u +%s > deploy/tmp/restart.txt
 
-      - name: Upload lên cPanel và restart
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          set -euo pipefail
-          SSH_CMD="ssh -p ${SSH_PORT:-22} -o BatchMode=yes"
-          REMOTE="$SSH_USER@$SSH_HOST"
-
-          # 1) dist/: --delete chỉ áp dụng trong dist/ để dọn file assets cũ; không đụng .env, data/, storage/
-          rsync -az --delete -e "$SSH_CMD" dist/ "$REMOTE:$APP_DIR/dist/"
-
-          # 2) server.cjs: upload file tạm rồi đổi tên để không bị ghi dở
-          rsync -az -e "$SSH_CMD" server.cjs "$REMOTE:$APP_DIR/server.cjs.new"
-          $SSH_CMD "$REMOTE" "mv -f '$APP_DIR/server.cjs.new' '$APP_DIR/server.cjs' && mkdir -p '$APP_DIR/tmp' && touch '$APP_DIR/tmp/restart.txt'"
+      - name: Upload FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: ${{ secrets.FTP_PORT || 21 }}
+          protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
+          local-dir: ./deploy/
+          server-dir: ${{ secrets.FTP_SERVER_DIR }}
