@@ -238,6 +238,7 @@ interface ProductLinkingProps {
   onUpdateProduct: (product: Product, opts?: { save?: boolean }) => void;
   onAddProduct?: (product: Product) => Product | void | Promise<Product | void>;
   onRefreshProducts?: (opts?: { page?: number; append?: boolean; pageSize?: number; forceRefresh?: boolean }) => Promise<void>;
+  onOpenMasterProduct?: (productId: string) => void;
 }
 
 function applyProductChannelLink(masterProd: Product, listing: ChannelListing): Product {
@@ -343,7 +344,7 @@ async function fetchMappingListingsFromServer(token: string): Promise<{ rows: Ch
   return null;
 }
 
-export default function ProductLinking({ products, shops, onAddLog, onUpdateProduct, onAddProduct, onRefreshProducts }: ProductLinkingProps) {
+export default function ProductLinking({ products, shops, onAddLog, onUpdateProduct, onAddProduct, onRefreshProducts, onOpenMasterProduct }: ProductLinkingProps) {
   const [listings, setListings] = useState<ChannelListing[]>([]);
   const [listingsLoading, setListingsLoading] = useState(false);
   const [mappingLoadError, setMappingLoadError] = useState<string | null>(null);
@@ -2352,8 +2353,12 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
                       {/* Linked master product info — defensive render */}
                       <td className="p-4">
                         {showLinked ? (
-                          <div className="space-y-0.5">
-                            <p className="font-extrabold text-blue-600 text-xs hover:underline cursor-pointer line-clamp-1 max-w-[280px]">
+                          <div
+                            className="space-y-0.5 cursor-pointer"
+                            title="Xem và chỉnh sửa sản phẩm trong kho hệ thống"
+                            onClick={() => linked?.linkedId && onOpenMasterProduct?.(String(linked.linkedId))}
+                          >
+                            <p className="font-extrabold text-blue-600 text-xs hover:underline line-clamp-1 max-w-[280px]">
                               {displayLinkedName || 'Chưa liên kết'}
                             </p>
                             <p className="font-mono font-bold text-gray-400 text-[10px]">

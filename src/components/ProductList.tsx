@@ -1289,6 +1289,15 @@ export default function ProductList({
           onUpdateProduct={onUpdateProduct}
           onAddProduct={onAddProduct}
           onRefreshProducts={onRefreshProducts}
+          onOpenMasterProduct={(productId) => {
+            const target = products.find((p) => String(p.id) === productId);
+            if (!target) {
+              alert('Không tìm thấy sản phẩm này trong kho hệ thống.');
+              return;
+            }
+            setSubTab('warehouse');
+            setActiveProduct(target);
+          }}
         />
       </div>
 
