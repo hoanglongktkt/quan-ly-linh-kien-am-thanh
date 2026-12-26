@@ -300,6 +300,8 @@ export default function ProductList({
     sent: number; skipped: number; failed: number; uncertain: number; totalRows?: number; processedRows?: number; notes: string[]; restartAfter?: string;
   } | null>(null);
   const [stockPushReadError, setStockPushReadError] = useState(false);
+  // Chỉ hiện bảng kết quả sau khi người dùng bấm đồng bộ; có thể đóng lại
+  const [showStockPushPanel, setShowStockPushPanel] = useState(false);
   const stockPushActive = stockPushJob?.status === 'queued' || stockPushJob?.status === 'running';
 
   useEffect(() => {
@@ -595,6 +597,7 @@ export default function ProductList({
     }
     setIsSyncingAllStock(true);
     setShopeeSyncError(null);
+    setShowStockPushPanel(true);
     try {
       const response = await fetch('/api/sync-stock/jobs', {
         method: 'POST',
@@ -1344,8 +1347,16 @@ export default function ProductList({
               <ShopeeStockAlerts onSyncNow={handleSyncAllStock} syncNowBusy={isSyncingAllStock || stockPushActive} />
             </div>
           </div>
-          {(stockPushJob || stockPushReadError) && (
-            <div role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+          {showStockPushPanel && (stockPushJob || stockPushReadError) && (
+            <div role="status" className="relative rounded-xl border border-slate-200 bg-white px-4 py-3 pr-10 text-sm text-slate-700">
+              {!stockPushActive && !isSyncingAllStock && (
+                <button
+                  type="button"
+                  onClick={() => setShowStockPushPanel(false)}
+                  aria-label="Đóng thông báo"
+                  className="absolute right-3 top-2 text-lg leading-none text-slate-400 hover:text-slate-700 cursor-pointer"
+                >×</button>
+              )}
               {stockPushJob && (
                 <>
                   <p><strong>Đẩy tồn lên Shopee: </strong>
