@@ -10,7 +10,7 @@ import ProductDetailModal, {
 import BulkEditModal from './BulkEditModal';
 import BulkPriceEditModal from './BulkPriceEditModal';
 import ImportPriceModal from './ImportPriceModal';
-import ProductLinking from './ProductLinking';
+import ProductLinking, { findProductInTree } from './ProductLinking';
 import InventoryAudit from './InventoryAudit';
 import AddProductModal from './AddProductModal';
 import { parseJsonResponse, formatShopeeSyncAlertLines } from '../utils/apiClient';
@@ -1289,8 +1289,23 @@ export default function ProductList({
           onUpdateProduct={onUpdateProduct}
           onAddProduct={onAddProduct}
           onRefreshProducts={onRefreshProducts}
-          onOpenMasterProduct={(productId) => {
-            const target = products.find((p) => String(p.id) === productId);
+          onOpenMasterProduct={async (productId, sku) => {
+            let target = findProductInTree(products, productId);
+            if (!target && sku) {
+              // Sản phẩm không nằm trong trang kho đang tải: tra theo SKU từ server.
+              try {
+                const token = localStorage.getItem('admin_token');
+                const res = await fetch(`/api/products?page=1&pageSize=50&search=${encodeURIComponent(sku)}`, {
+                  cache: 'no-store',
+                  headers: token ? { Authorization: `Bearer ${token}` } : {},
+                });
+                const data = await res.json();
+                const rows: Product[] = Array.isArray(data) ? data : Array.isArray(data?.products) ? data.products : [];
+                target = findProductInTree(rows, productId);
+              } catch (err) {
+                console.warn('[ProductList] Không tải được sản phẩm kho:', err);
+              }
+            }
             if (!target) {
               alert('Không tìm thấy sản phẩm này trong kho hệ thống.');
               return;

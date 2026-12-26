@@ -238,7 +238,7 @@ interface ProductLinkingProps {
   onUpdateProduct: (product: Product, opts?: { save?: boolean }) => void;
   onAddProduct?: (product: Product) => Product | void | Promise<Product | void>;
   onRefreshProducts?: (opts?: { page?: number; append?: boolean; pageSize?: number; forceRefresh?: boolean }) => Promise<void>;
-  onOpenMasterProduct?: (productId: string) => void;
+  onOpenMasterProduct?: (productId: string, sku?: string) => void;
 }
 
 function applyProductChannelLink(masterProd: Product, listing: ChannelListing): Product {
@@ -275,7 +275,7 @@ function applyProductChannelLink(masterProd: Product, listing: ChannelListing): 
 }
 
 /** Tìm SP (kể cả biến thể con) trong mảng products đang có ở UI. */
-function findProductInTree(list: Product[] | null | undefined, productId: string): Product | null {
+export function findProductInTree(list: Product[] | null | undefined, productId: string): Product | null {
   const id = String(productId || '').trim();
   if (!id || !Array.isArray(list)) return null;
   for (const p of list) {
@@ -2356,7 +2356,7 @@ export default function ProductLinking({ products, shops, onAddLog, onUpdateProd
                           <div
                             className="space-y-0.5 cursor-pointer"
                             title="Xem và chỉnh sửa sản phẩm trong kho hệ thống"
-                            onClick={() => linked?.linkedId && onOpenMasterProduct?.(String(linked.linkedId))}
+                            onClick={() => linked?.linkedId && onOpenMasterProduct?.(String(linked.linkedId), displayLinkedSku)}
                           >
                             <p className="font-extrabold text-blue-600 text-xs hover:underline line-clamp-1 max-w-[280px]">
                               {displayLinkedName || 'Chưa liên kết'}
