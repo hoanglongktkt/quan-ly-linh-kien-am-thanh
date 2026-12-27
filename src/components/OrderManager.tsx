@@ -9792,8 +9792,8 @@ export default function OrderManager({
               <button
                 type="button"
                 onClick={() => {
-                  // Xóa ô tìm kiếm cũ để danh sách đơn hủy hiện ngay, không phải tự gõ mã đơn
-                  setSearchQuery('');
+                  // Chỉ có 1 đơn cảnh báo: tự điền mã đơn để hiện đúng đơn đó; nhiều đơn: xóa ô tìm kiếm
+                  setSearchQuery(processedCancelAlerts.length === 1 ? String(processedCancelAlerts[0].orderSn || '') : '');
                   selectOrdersSubTab('cancel_returns', 'cancelled');
                 }}
                 className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-100"
