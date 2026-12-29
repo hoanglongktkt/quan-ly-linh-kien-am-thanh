@@ -30,7 +30,6 @@ import {
   AlertCircle, 
   TrendingUp, 
   ShoppingBag,
-  Store,
   ExternalLink,
   Package,
   RefreshCw,
@@ -200,14 +199,8 @@ export default function ProductList({
     void onRefreshProducts?.({ page: 1, append: false });
   }, [subTab, products.length, onRefreshProducts]);
 
-  // Marketplace initialization state
-  const [showInitModal, setShowInitModal] = useState(false);
+  // Import giá nhập / xóa kho state
   const [showImportPriceModal, setShowImportPriceModal] = useState(false);
-  const [initPlatform, setInitPlatform] = useState<'shopee' | 'tiktok'>('shopee');
-  const [initShopId, setInitShopId] = useState('');
-  const [isInitializing, setIsInitializing] = useState(false);
-  const [initProgress, setInitProgress] = useState<string[]>([]);
-  const [initToast, setInitToast] = useState<string | null>(null);
   const [isClearingInventory, setIsClearingInventory] = useState(false);
   const [isImportingPrice, setIsImportingPrice] = useState(false);
   const deletingRef = useRef(false);
@@ -230,21 +223,6 @@ export default function ProductList({
     message: string;
     type: 'success' | 'error' | '';
   }>({ isOpen: false, message: '', type: '' });
-
-  const initPlatformShops = useMemo(
-    () => shops.filter((s) => s.platform === initPlatform),
-    [shops, initPlatform]
-  );
-
-  useEffect(() => {
-    if (initPlatformShops.length === 0) {
-      setInitShopId('');
-      return;
-    }
-    if (!initPlatformShops.some((s) => s.id === initShopId)) {
-      setInitShopId(initPlatformShops[0].id);
-    }
-  }, [initPlatformShops, initShopId]);
 
   // Search & Filter state
   const [search, setSearch] = useState('');
@@ -935,7 +913,7 @@ export default function ProductList({
       warehouseLoadedRef.current = false;
       clearInventoryBrowserCache();
       await onRefreshProducts?.({ page: 1, append: false, forceRefresh: true });
-      setInitToast(data.message || 'Đã xóa toàn bộ Kho gốc và Mapping.');
+      showActionToast(data.message || 'Đã xóa toàn bộ Kho gốc và Mapping.', true);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Xóa toàn bộ kho thất bại.';
       alert(message);
@@ -944,251 +922,8 @@ export default function ProductList({
     }
   };
 
-  const handleConfirmMarketplaceInit = async () => {
-    if (initPlatform === 'tiktok') return;
-
-    setIsInitializing(true);
-    setInitProgress(["🔌 Đang kết nối API sàn để khởi tạo Kho chính..."]);
-
-    const shop =
-      initPlatformShops.find((s) => s.id === initShopId) ||
-      shops.find((s) => s.platform === initPlatform && s.connected);
-    if (!shop?.shopId) {
-      alert(`Chưa có gian hàng ${initPlatform === 'shopee' ? 'Shopee' : 'TikTok'} nào được kết nối.`);
-      setIsInitializing(false);
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('admin_token');
-      const endpoint =
-        initPlatform === 'shopee' ? '/api/shopee/products/sync' : '/api/tiktok/products/sync';
-      let offset = 0;
-      let hasMore = true;
-      let pageIndex = 0;
-      let total = 0;
-      let variantCount = 0;
-      let shouldForceRefresh = false;
-      const initStartedAt = Date.now();
-      // #region agent log
-      const agentLog = (hypothesisId: string, location: string, message: string, data: Record<string, unknown>) => {
-        const body = { sessionId: '556dce', runId: 'post-fix', hypothesisId, location, message, data, timestamp: Date.now() };
-        fetch('http://127.0.0.1:7554/ingest/bc993c61-1b63-4f42-8c97-c42133e3ec03', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '556dce' }, body: JSON.stringify(body) }).catch(() => {});
-        fetch('/api/debug/client-log', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).catch(() => {});
-      };
-      agentLog('A,B,C,D,E', 'ProductList.tsx:init-start', 'marketplace init started', { shopId: shop.shopId, endpoint, timeoutPerPageMs: 300000 });
-      // #endregion
-
-      while (hasMore) {
-        // Giới hạn cho từng trang, không phải toàn bộ phiên khởi tạo. Catalog nhiều
-        // trang có thể cần hơn 5 phút nhưng các trang đã lưu vẫn tiếp tục được xử lý.
-        const pageController = new AbortController();
-        const pageTimeoutId = setTimeout(() => pageController.abort(), 300000);
-        const pageStartedAt = Date.now();
-        const requestOffset = offset;
-        let res: Response;
-        try {
-          res = await fetch(endpoint, {
-            method: 'POST',
-            signal: pageController.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            // Trang đầu: reset=true để thay toàn bộ Kho gốc bằng dữ liệu mới từ sàn.
-            body: JSON.stringify({
-              shopId: shop.shopId,
-              offset,
-              reset: offset === 0,
-            }),
-          });
-        } finally {
-          clearTimeout(pageTimeoutId);
-        }
-        const pageElapsedMs = Date.now() - pageStartedAt;
-        const data = await parseJsonResponse<{
-          success?: boolean;
-          productCount?: number;
-          stats?: {
-            rowCount?: number;
-            variantItemCount?: number;
-            pageCount?: number;
-            itemsInPage?: number;
-            savedCount?: number;
-            skippedCount?: number;
-          };
-          shopId?: string;
-          message?: string;
-          error?: string;
-          snippet?: string;
-          forceRefresh?: boolean;
-          refresh?: { forceRefresh?: boolean };
-          nextOffset?: number;
-          hasMore?: boolean;
-          pageIndex?: number;
-          _debug?: {
-            durationMs?: number;
-            existingCount?: number;
-            upsertCount?: number;
-            batchRows?: number;
-            loadMs?: number;
-            upsertMs?: number;
-          };
-        }>(res);
-
-        // #region agent log
-        agentLog('A,B,C,D,E', 'ProductList.tsx:init-page', 'marketplace init page response', {
-          httpStatus: res.status,
-          ok: res.ok,
-          success: data?.success,
-          requestOffset,
-          pageElapsedMs,
-          serverDebug: data?._debug || null,
-          pageIndex: data?.pageIndex,
-          hasMore: data?.hasMore,
-          nextOffset: data?.nextOffset,
-          itemsInPage: data?.stats?.itemsInPage,
-          savedCount: data?.stats?.savedCount,
-          productCount: data?.productCount,
-          error: data?.error || null,
-          message: data?.message || null,
-          elapsedTotalMs: Date.now() - initStartedAt,
-        });
-        // #endregion
-
-        if (!res.ok || data.success === false) {
-          const detail = [data?.message, data?.error, data?.snippet]
-            .filter(Boolean)
-            .map(String)
-            .join(' — ');
-          throw new Error(detail || `Khởi tạo sản phẩm thất bại (HTTP ${res.status}).`);
-        }
-
-        pageIndex = Number(data.pageIndex ?? pageIndex + 1);
-        total = Number(data.productCount ?? total);
-        variantCount += Number(data.stats?.variantItemCount ?? 0);
-        shouldForceRefresh =
-          data.forceRefresh === true || data.refresh?.forceRefresh === true || shouldForceRefresh;
-        const dbg = data._debug;
-        setInitProgress((prev) => [
-          ...prev,
-          `📄 Đã xử lý trang ${pageIndex}: ${Number(data.stats?.itemsInPage ?? 0)} sản phẩm, lưu ${Number(data.stats?.savedCount ?? 0)} dòng (${pageElapsedMs}ms, upsert ${dbg?.upsertCount ?? '?'}/${dbg?.batchRows ?? '?'} batch, catalog ${dbg?.existingCount ?? '?'})`,
-        ]);
-
-        const prevOffset = offset;
-        hasMore = data.hasMore === true;
-        offset = Number(data.nextOffset ?? offset);
-        // #region agent log
-        if (hasMore && (!Number.isFinite(offset) || offset === prevOffset)) {
-          agentLog('D', 'ProductList.tsx:init-offset-stuck', 'hasMore true but offset did not advance', {
-            prevOffset,
-            nextOffset: offset,
-            hasMore,
-            pageIndex,
-          });
-        }
-        // #endregion
-      }
-
-      setInitProgress((prev) => [
-        ...prev,
-        "🔄 Đang tải lại Kho chính từ Database...",
-      ]);
-
-      // Sync xong có thể đọc DB chậm — thử lại vài lần thay vì đóng modal với bảng trống.
-      let refreshed = false;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-          await onRefreshProducts?.({ page: 1, append: false, forceRefresh: shouldForceRefresh || true });
-          refreshed = true;
-          break;
-        } catch (refreshErr) {
-          setInitProgress((prev) => [
-            ...prev,
-            `⚠️ Tải lại kho lần ${attempt}/3 thất bại, thử lại...`,
-          ]);
-          if (attempt < 3) {
-            await new Promise((r) => setTimeout(r, 800 * attempt));
-          } else {
-            console.error('Refresh after init failed:', refreshErr);
-          }
-        }
-      }
-
-      setInitProgress((prev) => [
-        ...prev,
-        `📦 ${variantCount} sản phẩm có phân loại (children).`,
-        refreshed
-          ? `🎉 HOÀN TẤT: ${total} sản phẩm đã được khởi tạo vào Kho chính!`
-          : `🎉 Đã lưu ${total} sản phẩm. Nếu bảng còn trống, bấm F5 để tải lại.`,
-      ]);
-      // #region agent log
-      agentLog('C', 'ProductList.tsx:init-success', 'marketplace init completed', {
-        total,
-        variantCount,
-        refreshed,
-        elapsedTotalMs: Date.now() - initStartedAt,
-      });
-      // #endregion
-      setInitToast(
-        refreshed
-          ? `Khởi tạo kho thành công! ${total} sản phẩm (${variantCount} có phân loại).`
-          : `Đã lưu ${total} sản phẩm. Hãy tải lại trang nếu danh sách chưa hiện.`
-      );
-
-      onAddLog({
-        id: `log-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        channel: initPlatform,
-        type: 'product_sync',
-        status: 'success',
-        message: `Khởi tạo ${total} sản phẩm từ ${shop.shopName} vào Kho chính thành công.`,
-      });
-
-      setShowInitModal(false);
-    } catch (err: any) {
-      const message =
-        err?.name === 'AbortError'
-          ? `Một trang dữ liệu đã quá thời gian chờ (5 phút) khi khởi tạo từ ${
-              initPlatform === 'shopee' ? 'Shopee' : 'TikTok'
-            }.`
-          : err?.message || 'Khởi tạo sản phẩm thất bại.';
-      // #region agent log
-      {
-        const token = localStorage.getItem('admin_token');
-        const body = { sessionId: '556dce', runId: 'post-fix', hypothesisId: 'A,B,E', location: 'ProductList.tsx:init-error', message: 'marketplace init failed', data: { errName: err?.name || null, errMessage: String(err?.message || message), isAbort: err?.name === 'AbortError' }, timestamp: Date.now() };
-        fetch('http://127.0.0.1:7554/ingest/bc993c61-1b63-4f42-8c97-c42133e3ec03', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '556dce' }, body: JSON.stringify(body) }).catch(() => {});
-        fetch('/api/debug/client-log', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).catch(() => {});
-      }
-      // #endregion
-      setInitProgress((prev) => [...prev, `❌ Lỗi: ${message}`]);
-      alert(`Khởi tạo sản phẩm thất bại: ${message}`);
-
-      onAddLog({
-        id: `log-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        channel: initPlatform,
-        type: 'product_sync',
-        status: 'failed',
-        message: `Khởi tạo sản phẩm thất bại: ${message}`,
-      });
-    } finally {
-      setIsInitializing(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
-      {/* Toast Notification for Shopee Import */}
-      {initToast && (
-        <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white font-bold text-xs px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 animate-bounce flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{initToast}</span>
-          <button onClick={() => setInitToast(null)} className="ml-1 text-gray-400 hover:text-white cursor-pointer">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
       {actionToast && (
         <div
           className={`fixed top-5 right-5 z-[80] text-white font-bold text-xs px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 max-w-sm ${
@@ -1360,14 +1095,6 @@ export default function ProductList({
                 ) : null}
                 <span>{isImportingPrice ? 'Đang xử lý...' : '📥 Import Giá Nhập'}</span>
               </button>
-              <button
-                onClick={() => setShowInitModal(true)}
-                type="button"
-                className="px-4 py-2.5 bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold rounded-xl transition-all shadow-md shadow-orange-500/10 flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-white" style={{ animationDuration: isInitializing ? '2s' : '0s' }} />
-                <span>Khởi tạo từ sàn</span>
-              </button>
               <ShopeeStockAlerts onSyncNow={handleSyncAllStock} syncNowBusy={isSyncingAllStock || stockPushActive} />
             </div>
           </div>
@@ -1497,7 +1224,7 @@ export default function ProductList({
         {!productsLoading && products.length === 0 && !serverSearch && (
           <div className="p-8 text-center space-y-3 border-b border-gray-50">
             <p className="text-sm text-gray-500 font-semibold">
-              Chưa có dữ liệu trong Kho gốc. Hãy dùng nút "Khởi tạo từ sàn" để lấy dữ liệu.
+              Chưa có dữ liệu trong Kho gốc. Hãy thêm sản phẩm hoặc dùng nút "Tải sản phẩm từ sàn" / "Khởi tạo về Kho" tại tab "Liên kết sản phẩm".
             </p>
           </div>
         )}
@@ -2374,124 +2101,6 @@ export default function ProductList({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL: INITIALIZE MAIN WAREHOUSE FROM MARKETPLACE */}
-      {/* ========================================================================= */}
-      {showInitModal && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col border border-gray-100">
-            {/* Header with 'X' close button */}
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-orange-50">
-              <h3 className="text-sm font-black text-orange-700 uppercase tracking-wider flex items-center gap-2">
-                <Store className="w-4 h-4 text-orange-600" />
-                <span>Khởi tạo Kho chính từ sàn</span>
-              </h3>
-              <button
-                onClick={() => { if (!isInitializing) setShowInitModal(false); }}
-                className="p-1 hover:bg-orange-100 rounded-full transition-all text-orange-500 hover:text-orange-800 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 space-y-5">
-              <div className="bg-orange-50/70 border border-orange-200/50 p-4 rounded-xl text-xs text-orange-800 leading-relaxed font-semibold">
-                Hệ thống sẽ kết nối tới sàn bạn chọn để lấy dữ liệu sản phẩm và lưu trực tiếp vào Kho gốc.
-                Sau khi khởi tạo thành công, bảng Kho gốc sẽ được tải lại ngay mà không cần làm mới trang.
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-gray-700">Chọn sàn khởi tạo</label>
-                <div className="relative">
-                  <select
-                    value={initPlatform}
-                    onChange={(e) => setInitPlatform(e.target.value as 'shopee' | 'tiktok')}
-                    disabled={isInitializing}
-                    className="w-full pl-4 pr-10 py-3 bg-white border border-gray-250 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-blue-500 cursor-pointer disabled:bg-gray-50"
-                  >
-                    <option value="shopee">Shopee</option>
-                    <option value="tiktok">TikTok</option>
-                  </select>
-                  <Store className="w-4 h-4 text-gray-400 absolute right-3 top-3.5 pointer-events-none" />
-                </div>
-              </div>
-
-              {/* Shop Selector */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-gray-700">
-                  {`Lựa chọn gian hàng ${initPlatform === 'shopee' ? 'Shopee' : 'TikTok'} nguồn`}
-                </label>
-                <div className="relative">
-                  <select
-                    value={initShopId}
-                    onChange={(e) => setInitShopId(e.target.value)}
-                    disabled={isInitializing}
-                    className="w-full pl-4 pr-10 py-3 bg-white border border-gray-250 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-blue-500 cursor-pointer disabled:bg-gray-50"
-                  >
-                    {initPlatformShops.map((shop) => (
-                      <option key={shop.id} value={shop.id}>
-                        {shop.shopName} (Mã shop: {shop.shopId})
-                      </option>
-                    ))}
-                    {initPlatformShops.length === 0 && (
-                      <option value="" disabled>{`Chưa có gian hàng ${initPlatform === 'shopee' ? 'Shopee' : 'TikTok'}`}</option>
-                    )}
-                  </select>
-                  <Store className="w-4 h-4 text-gray-400 absolute right-3 top-3.5 pointer-events-none" />
-                </div>
-              </div>
-
-              {initPlatform === 'tiktok' && (
-                <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl text-xs text-amber-800 font-semibold">
-                  Tính năng chưa tích hợp API
-                </div>
-              )}
-
-              {/* Progress Logger during import */}
-              {isInitializing && (
-                <div className="p-4 bg-slate-950 rounded-2xl text-xs font-mono text-orange-400 space-y-1.5 max-h-40 overflow-y-auto shadow-inner border border-slate-800">
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-orange-400" />
-                    <span className="font-bold">{`TIẾN TRÌNH KẾT NỐI ${initPlatform.toUpperCase()} API:`}</span>
-                  </div>
-                  {initProgress.map((p, idx) => (
-                    <p key={idx} className="animate-pulse">{p}</p>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Footer Buttons */}
-            <div className="p-4 bg-slate-50 border-t border-gray-100 flex justify-end gap-3.5">
-              <button
-                type="button"
-                onClick={() => { if (!isInitializing) setShowInitModal(false); }}
-                disabled={isInitializing}
-                className="px-5 py-2.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 font-extrabold text-xs rounded-xl transition-all cursor-pointer disabled:opacity-50"
-              >
-                Thoát
-              </button>
-              
-              <button
-                type="button"
-                onClick={handleConfirmMarketplaceInit}
-                disabled={isInitializing || initPlatform === 'tiktok' || !initShopId}
-                className="px-5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs rounded-xl transition-all shadow-md shadow-orange-500/15 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isInitializing ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang khởi tạo...</span>
-                  </>
-                ) : (
-                  <span>Xác nhận khởi tạo</span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
